@@ -103,3 +103,32 @@ test('chat rejects invalid roles and unknown personas', async () => {
     assert.equal(response.statusCode, 400);
   });
 });
+
+test('chat gives a safe, specific explanation for provider 429 errors', async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: 'test-only-key' }, async () => {
+    const originalFetch = global.fetch;
+    let errorCode = 'insufficient_quota';
+    global.fetch = async () => ({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { code: errorCode, message: 'Sensitive provider details' } }),
+    });
+    try {
+      const request = () => invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Hello' }],
+      });
+      const quotaResponse = await request();
+      assert.equal(quotaResponse.statusCode, 429);
+      assert.match(quotaResponse.json().error, /quota or billing limit.*insufficient_quota/);
+      assert.doesNotMatch(quotaResponse.json().error, /Sensitive provider details/);
+
+      errorCode = 'rate_limit_exceeded';
+      const rateResponse = await request();
+      assert.equal(rateResponse.statusCode, 429);
+      assert.match(rateResponse.json().error, /rate limit was reached.*rate_limit_exceeded/);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});

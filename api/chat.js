@@ -126,15 +126,30 @@ async function handler(req, res) {
     });
 
     if (!upstream.ok) {
-      // Keep provider error details and credentials out of the browser response.
+      // Classify provider errors without returning raw provider text or credentials.
+      let providerError = null;
+      try {
+        providerError = await upstream.json();
+      } catch {
+        // Some compatible providers return a non-JSON error body.
+      }
+      const detail = providerError && providerError.error;
+      const code = detail && typeof detail.code === 'string' ? detail.code.toLowerCase() : '';
+      const message = detail && typeof detail.message === 'string' ? detail.message.toLowerCase() : '';
+      const quotaCodes = ['insufficient_quota', 'billing_hard_limit_reached', 'usage_limit_reached'];
+      const safeCode = /^[a-z0-9_-]{1,60}$/.test(code) ? ` (${code})` : '';
       const status = upstream.status === 429 ? 429 : 502;
-      return sendJson(res, status, {
-        error: upstream.status === 401 || upstream.status === 403
-          ? 'The AI provider rejected the API key. Check OPENAI_API_KEY.'
-          : upstream.status === 429
-            ? 'The AI provider is busy or out of quota. Please try again shortly.'
-            : 'The AI provider could not complete that request. Please try again.',
-      });
+      let errorMessage = 'The AI provider could not complete that request. Please try again.';
+      if (upstream.status === 401 || upstream.status === 403) {
+        errorMessage = 'The AI provider rejected the configured API key. Verify the key and provider.';
+      } else if (upstream.status === 429 && (quotaCodes.includes(code) || message.includes('quota') || message.includes('billing'))) {
+        errorMessage = `The AI provider reports a quota or billing limit${safeCode}. Check the API project’s billing and limits.`;
+      } else if (upstream.status === 429 && (code === 'rate_limit_exceeded' || message.includes('rate limit'))) {
+        errorMessage = `The AI provider rate limit was reached${safeCode}. Wait a moment and retry.`;
+      } else if (upstream.status === 429) {
+        errorMessage = `The AI provider returned HTTP 429${safeCode}. Check its API project’s billing and rate limits.`;
+      }
+      return sendJson(res, status, { error: errorMessage });
     }
 
     const data = await upstream.json();

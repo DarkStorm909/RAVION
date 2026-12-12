@@ -1,6 +1,6 @@
 'use strict';
 
-const MODELS = {
+const OPENAI_MODELS = {
   'Sage 2.1': process.env.RAVION_MODEL_SAGE || process.env.OPENAI_MODEL || 'gpt-4o-mini',
   'Spark 1.4': process.env.RAVION_MODEL_SPARK || process.env.OPENAI_MODEL || 'gpt-4o-mini',
   'Atlas 3.0': process.env.RAVION_MODEL_ATLAS || process.env.OPENAI_MODEL || 'gpt-4o-mini',
@@ -29,8 +29,27 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function getApiKey() {
-  return process.env.OPENAI_API_KEY || process.env.AI_API_KEY || process.env.GPT_API || '';
+function getProvider() {
+  const preferred = process.env.RAVION_AI_PROVIDER;
+  const hasGemini = Boolean(process.env.GEMINI_API || process.env.GEMINI_API_KEY);
+  const hasOpenAI = Boolean(process.env.OPENAI_API_KEY || process.env.AI_API_KEY || process.env.GPT_API);
+  if (preferred === 'openai' && hasOpenAI) return 'openai';
+  if (preferred === 'gemini' && hasGemini) return 'gemini';
+  // Prefer the configured Gemini key so the free-tier setup is used instead of an exhausted OpenAI balance.
+  if (hasGemini) return 'gemini';
+  if (hasOpenAI) return 'openai';
+  return null;
+}
+
+function getApiKey(provider = getProvider()) {
+  if (provider === 'gemini') return process.env.GEMINI_API || process.env.GEMINI_API_KEY || '';
+  if (provider === 'openai') return process.env.OPENAI_API_KEY || process.env.AI_API_KEY || process.env.GPT_API || '';
+  return '';
+}
+
+function getModel(provider, persona) {
+  if (provider === 'gemini') return process.env.RAVION_GEMINI_MODEL || 'gemini-3.8-flash';
+  return OPENAI_MODELS[persona];
 }
 
 function isRateLimited(req) {
@@ -73,7 +92,11 @@ async function handler(req, res) {
     return;
   }
   if (req.method === 'GET') {
-    return sendJson(res, 200, { configured: Boolean(getApiKey()) });
+    const provider = getProvider();
+    return sendJson(res, 200, {
+      configured: Boolean(getApiKey(provider)),
+      provider: provider === 'gemini' ? 'Gemini' : provider === 'openai' ? 'OpenAI' : null,
+    });
   }
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'GET, POST, OPTIONS');
@@ -86,22 +109,29 @@ async function handler(req, res) {
   const body = req.body;
   const modelName = body && body.model;
   const messages = cleanMessages(body && body.messages);
-  if (!messages || !Object.hasOwn(MODELS, modelName)) {
+  if (!messages || !Object.hasOwn(OPENAI_MODELS, modelName)) {
     return sendJson(res, 400, { error: 'Please send a valid message and choose one of the available models.' });
   }
-  if (!getApiKey()) {
-    return sendJson(res, 503, { error: 'AI is not connected yet. Add OPENAI_API_KEY (or GPT_API) to your server environment, then redeploy.' });
+  const provider = getProvider();
+  const apiKey = getApiKey(provider);
+  if (!apiKey) {
+    return sendJson(res, 503, { error: 'AI is not connected. Add GEMINI_API for Gemini or OPENAI_API_KEY for OpenAI in the server environment, then redeploy.' });
   }
 
-  const baseUrl = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const model = getModel(provider, modelName);
   let endpoint;
   try {
-    endpoint = new URL(`${baseUrl}/chat/completions`);
-    if (endpoint.protocol !== 'https:' && endpoint.hostname !== 'localhost' && endpoint.hostname !== '127.0.0.1') {
-      return sendJson(res, 500, { error: 'AI_BASE_URL must use HTTPS.' });
+    if (provider === 'gemini') {
+      endpoint = new URL(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`);
+    } else {
+      const baseUrl = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+      endpoint = new URL(`${baseUrl}/chat/completions`);
+      if (endpoint.protocol !== 'https:' && endpoint.hostname !== 'localhost' && endpoint.hostname !== '127.0.0.1') {
+        return sendJson(res, 500, { error: 'AI_BASE_URL must use HTTPS.' });
+      }
     }
   } catch {
-    return sendJson(res, 500, { error: 'AI_BASE_URL is not a valid URL.' });
+    return sendJson(res, 500, { error: 'The configured AI endpoint or model is invalid.' });
   }
 
   const deepThinking = body.thinkDeeper === true;
@@ -110,18 +140,31 @@ async function handler(req, res) {
   const timeout = setTimeout(() => controller.abort(), 55000);
 
   try {
+    const requestHeaders = provider === 'gemini'
+      ? { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' }
+      : { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
+    const requestBody = provider === 'gemini'
+      ? {
+          systemInstruction: { parts: [{ text: system }] },
+          contents: messages.map((message) => ({
+            role: message.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: message.content }],
+          })),
+          generationConfig: {
+            temperature: modelName === 'Spark 1.4' ? 0.8 : 0.55,
+            maxOutputTokens: 1200,
+          },
+        }
+      : {
+          model,
+          messages: [{ role: 'system', content: system }, ...messages],
+          temperature: modelName === 'Spark 1.4' ? 0.8 : 0.55,
+          max_tokens: 1200,
+        };
     const upstream = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${getApiKey()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: MODELS[modelName],
-        messages: [{ role: 'system', content: system }, ...messages],
-        temperature: modelName === 'Spark 1.4' ? 0.8 : 0.55,
-        max_tokens: 1200,
-      }),
+      headers: requestHeaders,
+      body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
 
@@ -134,30 +177,36 @@ async function handler(req, res) {
         // Some compatible providers return a non-JSON error body.
       }
       const detail = providerError && providerError.error;
-      const code = detail && typeof detail.code === 'string' ? detail.code.toLowerCase() : '';
+      const rawCode = detail && (typeof detail.code === 'string' ? detail.code : typeof detail.status === 'string' ? detail.status : '');
+      const code = rawCode.toLowerCase();
       const message = detail && typeof detail.message === 'string' ? detail.message.toLowerCase() : '';
-      const quotaCodes = ['insufficient_quota', 'billing_hard_limit_reached', 'usage_limit_reached'];
+      const providerLabel = provider === 'gemini' ? 'Gemini' : 'OpenAI';
+      const quotaCodes = ['insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached', 'usage_limit_reached'];
       const safeCode = /^[a-z0-9_-]{1,60}$/.test(code) ? ` (${code})` : '';
       const status = upstream.status === 429 ? 429 : 502;
-      let errorMessage = 'The AI provider could not complete that request. Please try again.';
+      let errorMessage = `${providerLabel} could not complete that request. Please try again.`;
       if (upstream.status === 401 || upstream.status === 403) {
-        errorMessage = 'The AI provider rejected the configured API key. Verify the key and provider.';
+        errorMessage = `${providerLabel} rejected the configured API key. Verify that the key matches this provider.`;
       } else if (upstream.status === 429 && (quotaCodes.includes(code) || message.includes('quota') || message.includes('billing'))) {
-        errorMessage = `The AI provider reports a quota or billing limit${safeCode}. Check the API project’s billing and limits.`;
-      } else if (upstream.status === 429 && (code === 'rate_limit_exceeded' || message.includes('rate limit'))) {
-        errorMessage = `The AI provider rate limit was reached${safeCode}. Wait a moment and retry.`;
+        errorMessage = `${providerLabel} reports a quota or billing limit${safeCode}. Check the API project’s free-tier quota and billing settings.`;
+      } else if (upstream.status === 429 && (code === 'rate_limit_exceeded' || message.includes('rate limit') || message.includes('resource_exhausted'))) {
+        errorMessage = `${providerLabel} rate limit was reached${safeCode}. Wait a moment and retry.`;
       } else if (upstream.status === 429) {
-        errorMessage = `The AI provider returned HTTP 429${safeCode}. Check its API project’s billing and rate limits.`;
+        errorMessage = `${providerLabel} returned HTTP 429${safeCode}. Check its API project’s quota and rate limits.`;
       }
       return sendJson(res, status, { error: errorMessage });
     }
 
     const data = await upstream.json();
-    const answer = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    const answer = provider === 'gemini'
+      ? data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts
+        ? data.candidates[0].content.parts.map((part) => typeof part.text === 'string' ? part.text : '').join('')
+        : ''
+      : data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (typeof answer !== 'string' || !answer.trim()) {
       return sendJson(res, 502, { error: 'The AI provider returned an empty response. Please try again.' });
     }
-    return sendJson(res, 200, { answer: answer.trim(), model: modelName });
+    return sendJson(res, 200, { answer: answer.trim(), model: modelName, provider: provider === 'gemini' ? 'Gemini' : 'OpenAI' });
   } catch (error) {
     if (error && error.name === 'AbortError') {
       return sendJson(res, 504, { error: 'That took longer than expected. Please try again.' });

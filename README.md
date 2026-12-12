@@ -1,35 +1,40 @@
 # Ravion
 
-A responsive Ravion AI landing page with a real server-side chat endpoint. The site uses vanilla HTML, CSS, and JavaScript; the API is a dependency-free Node.js route that also runs as a Vercel Serverless Function.
+A responsive AI landing page with a server-side chat endpoint. The site uses vanilla HTML, CSS, and JavaScript; the API runs locally on Node.js and as a Vercel Serverless Function.
 
-## Connect an AI provider
+## AI providers
 
-The chat route uses the OpenAI Chat Completions API by default. Add an API key **only to a server-side environment variable**—never to browser code:
+Ravion prefers Gemini when `GEMINI_API` or `GEMINI_API_KEY` is set. Otherwise it uses OpenAI via `OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API`. This lets the current Vercel setup use its Gemini key instead of repeatedly calling an OpenAI project with an exhausted credit balance. The Gemini route uses the Google `generateContent` API and defaults to `gemini-3.8-flash`.
+
+For local development:
 
 ```sh
 cp .env.example .env
-# Edit .env and set OPENAI_API_KEY to your provider key
+# Add a Gemini or OpenAI server-side API key to .env
 npm run dev
 ```
 
-Open `http://localhost:4173`. Run `npm run build` to create the production bundle. Chat requests go from the browser to `/api/chat`, and the server sends them to the provider over HTTPS. The API key is never returned to the browser. Ravion does not persist chat history; the active conversation exists in the current browser session and is forwarded to the selected provider. Review the provider's data policy before using sensitive information.
+Open `http://localhost:4173`. Run `npm run build` for the production bundle. The browser calls `/api/chat`; provider keys remain on the server. Ravion does not persist chat history; the current conversation is held in the browser and forwarded to the selected provider. Review your provider’s data and free-tier limits before sending sensitive content.
 
 ### Environment options
 
-- `OPENAI_API_KEY` — recommended for OpenAI; `AI_API_KEY` or `GPT_API` are also accepted as server-side aliases.
+- `GEMINI_API` or `GEMINI_API_KEY` — Gemini key; preferred when present.
+- `RAVION_GEMINI_MODEL` — optional Gemini model override (default `gemini-3.8-flash`).
+- `RAVION_AI_PROVIDER` — optionally force `gemini` or `openai`; otherwise Gemini is preferred when configured.
+- `OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API` — OpenAI key fallback.
 - `AI_BASE_URL` — optional OpenAI-compatible API root; defaults to `https://api.openai.com/v1`.
-- `OPENAI_MODEL` — optional model ID used for all three Ravion personas.
-- `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, `RAVION_MODEL_ATLAS` — optional per-persona model IDs, overriding `OPENAI_MODEL`.
+- `OPENAI_MODEL` or `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, `RAVION_MODEL_ATLAS` — optional OpenAI model IDs.
 - `PORT` — optional local server port (defaults to `4173`).
 
-The UI's Sage, Spark, and Atlas names are persona presets. They use the configured model IDs; set distinct per-persona IDs if your provider supports them. `Think deeper` requests a more careful answer but does not expose private chain-of-thought. File uploads are not enabled. The chat endpoint applies input limits and a basic per-IP rate limit.
+Sage, Spark, and Atlas are behavior presets; the provider model can be configured separately. `Think deeper` requests a more considered answer without exposing private chain-of-thought. File uploads are not enabled. The endpoint applies request validation and a basic per-IP rate limit.
 
 ## Vercel
 
-Deploy the repository as a Vercel project, then add `OPENAI_API_KEY` in **Project Settings → Environment Variables** for the desired environments and redeploy. The `/api/chat` serverless route is included in `api/chat.js`; secrets remain on the server.
+Set `GEMINI_API` in Vercel’s shared or project environment variables for Development, Preview, and Production, then redeploy. The current project already has a shared `GEMINI_API` variable attached. The `/api/chat` serverless function is in `api/chat.js`.
 
 ## Checks
 
 ```sh
+npm run build
 npm test
 ```

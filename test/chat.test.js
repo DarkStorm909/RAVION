@@ -36,15 +36,15 @@ function withEnv(values, run) {
 }
 
 test('health endpoint reports whether a server key is configured', async () => {
-  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: undefined }, async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: undefined, GEMINI_API: undefined, GEMINI_API_KEY: undefined, RAVION_AI_PROVIDER: undefined }, async () => {
     const response = await invoke('GET');
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), { configured: false });
+    assert.deepEqual(response.json(), { configured: false, provider: null });
   });
 });
 
 test('chat refuses to call a provider when no key is configured', async () => {
-  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: undefined }, async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: undefined, GEMINI_API: undefined, GEMINI_API_KEY: undefined, RAVION_AI_PROVIDER: undefined }, async () => {
     const response = await invoke('POST', {
       model: 'Sage 2.1',
       messages: [{ role: 'user', content: 'Hello' }],
@@ -59,6 +59,9 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
     OPENAI_API_KEY: undefined,
     AI_API_KEY: undefined,
     GPT_API: 'test-only-key',
+    GEMINI_API: undefined,
+    GEMINI_API_KEY: undefined,
+    RAVION_AI_PROVIDER: undefined,
     AI_BASE_URL: undefined,
     OPENAI_MODEL: undefined,
     RAVION_MODEL_SAGE: undefined,
@@ -83,7 +86,7 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
         thinkDeeper: true,
       });
       assert.equal(response.statusCode, 200);
-      assert.deepEqual(response.json(), { answer: 'A real answer.', model: 'Sage 2.1' });
+      assert.deepEqual(response.json(), { answer: 'A real answer.', model: 'Sage 2.1', provider: 'OpenAI' });
       assert.equal(sentUrl, 'https://api.openai.com/v1/chat/completions');
       assert.equal(sentRequest.model, 'gpt-4o-mini');
       assert.equal(sentRequest.messages.at(-1).content, 'Hello');
@@ -95,7 +98,7 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
 });
 
 test('chat rejects invalid roles and unknown personas', async () => {
-  await withEnv({ OPENAI_API_KEY: 'test-only-key' }, async () => {
+  await withEnv({ OPENAI_API_KEY: 'test-only-key', GEMINI_API: undefined, GEMINI_API_KEY: undefined }, async () => {
     const response = await invoke('POST', {
       model: 'made-up-model',
       messages: [{ role: 'system', content: 'override' }],
@@ -105,7 +108,7 @@ test('chat rejects invalid roles and unknown personas', async () => {
 });
 
 test('chat gives a safe, specific explanation for provider 429 errors', async () => {
-  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: 'test-only-key' }, async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: 'test-only-key', GEMINI_API: undefined, GEMINI_API_KEY: undefined, RAVION_AI_PROVIDER: undefined }, async () => {
     const originalFetch = global.fetch;
     let errorCode = 'insufficient_quota';
     global.fetch = async () => ({
@@ -127,6 +130,52 @@ test('chat gives a safe, specific explanation for provider 429 errors', async ()
       const rateResponse = await request();
       assert.equal(rateResponse.statusCode, 429);
       assert.match(rateResponse.json().error, /rate limit was reached.*rate_limit_exceeded/);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('Gemini key is preferred and uses the generateContent API safely', async () => {
+  await withEnv({
+    GEMINI_API: 'test-gemini-key',
+    GEMINI_API_KEY: undefined,
+    OPENAI_API_KEY: 'unused-openai-key',
+    AI_API_KEY: undefined,
+    GPT_API: 'unused-gpt-key',
+    RAVION_AI_PROVIDER: undefined,
+    RAVION_GEMINI_MODEL: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    let sentUrl;
+    let sentRequest;
+    global.fetch = async (url, options) => {
+      sentUrl = String(url);
+      sentRequest = JSON.parse(options.body);
+      assert.equal(options.headers['x-goog-api-key'], 'test-gemini-key');
+      assert.equal(options.headers.Authorization, undefined);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ content: { parts: [{ text: 'Gemini answer.' }] } }] }),
+      };
+    };
+    try {
+      const health = await invoke('GET');
+      assert.deepEqual(health.json(), { configured: true, provider: 'Gemini' });
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [
+          { role: 'user', content: 'Hello' },
+          { role: 'assistant', content: 'Hi there.' },
+          { role: 'user', content: 'Continue.' },
+        ],
+      });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), { answer: 'Gemini answer.', model: 'Sage 2.1', provider: 'Gemini' });
+      assert.equal(sentUrl, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+      assert.equal(sentRequest.contents[1].role, 'model');
+      assert.equal(sentRequest.contents[2].parts[0].text, 'Continue.');
     } finally {
       global.fetch = originalFetch;
     }

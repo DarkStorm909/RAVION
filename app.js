@@ -21,7 +21,7 @@ async function checkConnection() {
     const response = await fetch('/api/chat', { headers: { Accept: 'application/json' } });
     const status = await response.json();
     if (status.configured) {
-      setStatus(true, 'AI connected');
+      setStatus(true, `AI connected · ${status.provider || 'Ready'}`);
     } else {
       setStatus(false, 'Add an API key to connect');
     }

@@ -30,7 +30,7 @@ function sendJson(res, status, payload) {
 }
 
 function getApiKey() {
-  return process.env.OPENAI_API_KEY || process.env.AI_API_KEY || '';
+  return process.env.OPENAI_API_KEY || process.env.AI_API_KEY || process.env.GPT_API || '';
 }
 
 function isRateLimited(req) {
@@ -90,7 +90,7 @@ async function handler(req, res) {
     return sendJson(res, 400, { error: 'Please send a valid message and choose one of the available models.' });
   }
   if (!getApiKey()) {
-    return sendJson(res, 503, { error: 'AI is not connected yet. Add OPENAI_API_KEY to your environment, then restart the app.' });
+    return sendJson(res, 503, { error: 'AI is not connected yet. Add OPENAI_API_KEY (or GPT_API) to your server environment, then redeploy.' });
   }
 
   const baseUrl = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');

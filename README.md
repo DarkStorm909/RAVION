@@ -16,7 +16,7 @@ Open `http://localhost:4173`. Run `npm run build` to create the production bundl
 
 ### Environment options
 
-- `OPENAI_API_KEY` — required for OpenAI, or `AI_API_KEY` for an OpenAI-compatible provider.
+- `OPENAI_API_KEY` — recommended for OpenAI; `AI_API_KEY` or `GPT_API` are also accepted as server-side aliases.
 - `AI_BASE_URL` — optional OpenAI-compatible API root; defaults to `https://api.openai.com/v1`.
 - `OPENAI_MODEL` — optional model ID used for all three Ravion personas.
 - `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, `RAVION_MODEL_ATLAS` — optional per-persona model IDs, overriding `OPENAI_MODEL`.

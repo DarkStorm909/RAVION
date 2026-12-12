@@ -36,7 +36,7 @@ function withEnv(values, run) {
 }
 
 test('health endpoint reports whether a server key is configured', async () => {
-  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined }, async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: undefined }, async () => {
     const response = await invoke('GET');
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { configured: false });
@@ -44,7 +44,7 @@ test('health endpoint reports whether a server key is configured', async () => {
 });
 
 test('chat refuses to call a provider when no key is configured', async () => {
-  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined }, async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: undefined }, async () => {
     const response = await invoke('POST', {
       model: 'Sage 2.1',
       messages: [{ role: 'user', content: 'Hello' }],
@@ -54,9 +54,11 @@ test('chat refuses to call a provider when no key is configured', async () => {
   });
 });
 
-test('chat forwards validated messages to the configured provider', async () => {
+test('chat accepts the shared GPT_API alias and forwards to the configured provider', async () => {
   await withEnv({
-    OPENAI_API_KEY: 'test-only-key',
+    OPENAI_API_KEY: undefined,
+    AI_API_KEY: undefined,
+    GPT_API: 'test-only-key',
     AI_BASE_URL: undefined,
     OPENAI_MODEL: undefined,
     RAVION_MODEL_SAGE: undefined,

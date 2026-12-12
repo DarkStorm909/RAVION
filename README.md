@@ -12,7 +12,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:4173`. Chat requests go from the browser to `/api/chat`, and the server sends them to the provider over HTTPS. The API key is never returned to the browser. Ravion does not persist chat history; the active conversation exists in the current browser session and is forwarded to the selected provider. Review the provider's data policy before using sensitive information.
+Open `http://localhost:4173`. Run `npm run build` to create the production bundle. Chat requests go from the browser to `/api/chat`, and the server sends them to the provider over HTTPS. The API key is never returned to the browser. Ravion does not persist chat history; the active conversation exists in the current browser session and is forwarded to the selected provider. Review the provider's data policy before using sensitive information.
 
 ### Environment options
 

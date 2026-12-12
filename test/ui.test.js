@@ -1,0 +1,19 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+test('browser chat calls the server route instead of generating canned replies', () => {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.match(script, /fetch\('\/api\/chat'/);
+  assert.doesNotMatch(script, /makePreviewReply/);
+});
+
+test('Vercel serverless function and local server share the same chat handler', () => {
+  const api = fs.readFileSync(path.join(__dirname, '..', 'api', 'chat.js'), 'utf8');
+  const local = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(api, /module\.exports = handler/);
+  assert.match(local, /require\('\.\/api\/chat'\)/);
+});

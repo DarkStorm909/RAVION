@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f5f5f0" />
+  <meta name="description" content="Ravion is intelligence in motion. One thoughtful AI workspace for the work that moves you forward." />
+  <title>Ravion — Intelligence, in motion</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="announcement"><span class="announce-dot"></span> Introducing Ravion Studio <span class="announce-divider">/</span> A new way to think, make, and move <a href="#studio" aria-label="Explore Ravion Studio">Explore <span>↗</span></a></div>
+  <header class="site-header">
+    <a class="wordmark" href="#top" aria-label="Ravion home"><span class="brand-mark"><i></i><i></i><i></i><i></i></span>ravion</a>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a href="#models">Models</a><a href="#capabilities">Capabilities</a><a href="#studio">Studio</a><a href="#pricing">Pricing</a>
+    </nav>
+    <div class="header-actions"><a href="#login" class="login-link">Log in</a><a class="button button-dark button-small" href="#get-started">Get started <span class="arrow">↗</span></a><button class="menu-toggle" aria-label="Open menu" aria-expanded="false"><span></span><span></span></button></div>
+  </header>
+
+  <main id="top">
+    <section class="hero section-wrap">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span> YOUR THOUGHT PARTNER, AT FULL SPEED</div>
+        <h1>Intelligence,<br /><em>in motion.</em></h1>
+        <p class="hero-intro">A more human way to work with AI. Bring your questions, your big ideas, your messy first drafts. We’ll help you take them somewhere.</p>
+        <div class="hero-ctas"><a href="#get-started" class="button button-dark">Start creating <span class="arrow">↗</span></a><a href="#models" class="text-link">Meet the models <span>↓</span></a></div>
+        <div class="hero-proof"><div class="avatar-stack"><span>J</span><span>A</span><span>M</span><span class="avatar-plus">+</span></div><p><strong>Made for curious minds.</strong><br />Loved by teams who think ahead.</p></div>
+      </div>
+      <div class="hero-art" aria-label="Abstract luminous Ravion intelligence artwork" role="img">
+        <div class="art-grid"></div><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+        <div class="art-core"><div class="core-shine"></div><span class="core-glyph">r</span></div>
+        <div class="art-label label-top"><span class="pulse"></span> THINKING, TOGETHER <span class="label-rule"></span> 01 / 04</div>
+        <div class="art-label label-bottom">A LITTLE LESS ARTIFICIAL <span>✳</span></div>
+        <div class="floating-note note-a"><span class="note-icon">✳</span><span>Make room<br />for better ideas.</span></div>
+        <div class="floating-note note-b"><span class="wave-icon">⌁</span><span>Signal found<br /><b>Clarity, 98%</b></span></div>
+        <div class="art-corner">R / 01<br /><span>MODEL Nº 001</span></div>
+      </div>
+    </section>
+
+    <section class="trusted section-wrap" aria-label="Trusted by teams"><span class="trusted-label">A GOOD PLACE TO START</span><div class="trusted-logos"><span class="logo-serif">northstar</span><span class="logo-mono">◩ &nbsp;FRAME</span><span class="logo-sans">daybreak<span class="logo-sun">✳</span></span><span class="logo-serif logo-italic">common ground</span><span class="logo-mono">KIN / CO</span></div></section>
+
+    <section class="workbench section-wrap" id="get-started">
+      <div class="workbench-top"><div><span class="section-kicker">A GOOD FIRST MOVE</span><h2>What’s on your mind?</h2></div><div class="live-status"><span></span> Ravion is ready</div></div>
+      <div class="prompt-box"><div class="prompt-meta"><span class="model-orb"></span><span>Ravion <span class="meta-sep">/</span> <span class="model-select-wrap"><button class="model-select" id="modelSelect" aria-expanded="false">Sage 2.1 <span>⌄</span></button><div class="model-menu" id="modelMenu"><button data-model="Sage 2.1">Sage 2.1 <small>Thoughtful, versatile</small></button><button data-model="Spark 1.4">Spark 1.4 <small>Quick, creative</small></button><button data-model="Atlas 3.0">Atlas 3.0 <small>Careful analysis</small></button></div></span></span><span class="private-label">⌑ &nbsp;Session-only chat</span></div>
+        <textarea id="promptInput" rows="2" maxlength="6000" placeholder="Ask anything. Start anywhere."></textarea>
+        <div class="prompt-bottom"><div class="prompt-tools"><button class="icon-button" aria-label="File attachments are not available yet" title="File attachments are not available yet">＋</button><button class="tool-pill" id="thinkButton"><span class="sparkle">✳</span> Think deeper</button></div><div class="prompt-submit-wrap"><span class="enter-hint">↵ to send</span><button id="sendPrompt" class="send-button" aria-label="Send prompt">↑</button></div></div>
+      </div>
+      <div class="suggestions"><span>TRY A STARTER</span><button class="suggestion" data-prompt="Help me turn a big, messy idea into a clear plan.">✳ &nbsp; Untangle an idea</button><button class="suggestion" data-prompt="Write a warm, confident introduction for my next presentation.">↗ &nbsp; Find the right words</button><button class="suggestion" data-prompt="What is something interesting I probably don't know about the ocean?">⌁ &nbsp; Follow a curiosity</button></div>
+      <div class="response-panel" id="responsePanel" aria-live="polite"><div class="response-heading"><span class="model-orb small-orb"></span><span>Ravion <span class="response-model">· Sage 2.1</span></span><button class="response-close" aria-label="Close response">×</button></div><div class="response-body" id="responseBody"></div><div class="response-footer">Powered by your configured AI provider</div></div>
+    </section>
+
+    <section class="models-section section-wrap" id="models">
+      <div class="section-heading"><div><span class="section-kicker">A MODEL FOR THE MOMENT</span><h2>Different minds.<br /><em>One place.</em></h2></div><p>Every question deserves the right kind of thinking. Meet your new favorite collaborators.</p></div>
+      <div class="model-cards">
+        <article class="model-card model-sage"><div class="card-top"><span class="card-index">01 / EVERYDAY THINKING</span><span class="card-icon sage-icon">✳</span></div><div class="model-visual sage-visual"><div class="sage-shape"></div><span class="visual-caption">WIDE OPEN<br />POSSIBILITIES</span><span class="visual-number">S / 2.1</span></div><div class="model-card-copy"><div><h3>Sage</h3><p>For the ideas that just need a little room.</p></div><a href="#get-started" class="circle-link" aria-label="Try Sage">↗</a></div><div class="card-tags"><span>Writing</span><span>Ideas</span><span>Everyday</span></div></article>
+        <article class="model-card model-spark"><div class="card-top"><span class="card-index">02 / CREATIVE SPARK</span><span class="card-icon spark-icon">↗</span></div><div class="model-visual spark-visual"><div class="spark-streak streak-a"></div><div class="spark-streak streak-b"></div><div class="spark-streak streak-c"></div><span class="visual-caption">MAKE THE<br />UNEXPECTED</span><span class="visual-number">S / 1.4</span></div><div class="model-card-copy"><div><h3>Spark</h3><p>For making the unexpected feel inevitable.</p></div><a href="#get-started" class="circle-link" aria-label="Try Spark">↗</a></div><div class="card-tags"><span>Creative</span><span>Fast</span><span>Visual</span></div></article>
+        <article class="model-card model-atlas"><div class="card-top"><span class="card-index">03 / CAREFUL ANALYSIS</span><span class="card-icon atlas-icon">⌘</span></div><div class="model-visual atlas-visual"><div class="atlas-rings"><i></i><i></i><i></i><b></b></div><span class="visual-caption">GO BEYOND<br />THE SURFACE</span><span class="visual-number">A / 3.0</span></div><div class="model-card-copy"><div><h3>Atlas</h3><p>For following the thread all the way through.</p></div><a href="#get-started" class="circle-link" aria-label="Try Atlas">↗</a></div><div class="card-tags"><span>Analysis</span><span>Reasoning</span><span>Detailed</span></div></article>
+      </div>
+    </section>
+
+    <section class="manifesto" id="capabilities"><div class="manifesto-inner section-wrap"><div class="manifesto-top"><span class="section-kicker">A BETTER KIND OF INTELLIGENCE</span><span class="manifesto-aside">BUILT FOR PEOPLE<br />IN THE MIDDLE OF IT ALL.</span></div><h2>Not here to think<br /><em>for you.</em> Here to think<br /><span>with you.</span></h2><div class="manifesto-bottom"><span class="manifesto-star">✳</span><p>AI should make the work feel more yours, not less. Ravion brings a little more clarity, a little more courage, and a lot more possibility to whatever you’re working on.</p><a href="#studio" class="light-link">Get to know us <span>↗</span></a></div><div class="manifesto-decoration">RAVION® &nbsp; / &nbsp; ALWAYS IN PROGRESS</div></div></section>
+
+    <section class="features section-wrap" id="studio"><div class="features-head"><div><span class="section-kicker">GOOD THINKING, BUILT IN</span><h2>More flow.<br /><em>Less friction.</em></h2></div><p>Everything you need to get from “what if” to “what’s next”—without losing your train of thought.</p></div><div class="feature-grid"><article class="feature feature-large"><div class="feature-art flow-art"><div class="flow-card"><span class="flow-badge">✳ &nbsp; YOUR WORKSPACE</span><div class="flow-lines"><i></i><i></i><i></i></div><div class="flow-progress"><span></span></div><small>Finding your thread…</small></div><div class="flow-orbit"></div></div><div class="feature-copy"><span class="feature-no">01 —</span><div><h3>Stay in your flow</h3><p>Keep your projects, prompts, and passing thoughts together. Pick up right where your mind left off.</p></div><a href="#get-started" aria-label="Explore workspaces">↗</a></div></article><article class="feature"><div class="feature-art memory-art"><span class="memory-tag tag-one">The big picture</span><span class="memory-tag tag-two">Your point of view</span><span class="memory-tag tag-three">What matters</span><div class="memory-lines"></div><span class="memory-dot"></span></div><div class="feature-copy"><span class="feature-no">02 —</span><div><h3>Keep your context</h3><p>Your conversation stays in context while you’re here.</p></div><a href="#get-started" aria-label="Explore memory">↗</a></div></article><article class="feature"><div class="feature-art privacy-art"><div class="privacy-lock"><span>⌑</span><i></i></div><div class="privacy-orbit"></div><span class="privacy-caption">YOURS MEANS YOURS</span><span class="privacy-coords">45° 31' 12.0" N</span></div><div class="feature-copy"><span class="feature-no">03 —</span><div><h3>Session-only by design</h3><p>Ravion doesn’t store chat history. Your provider handles prompts under its own data policy.</p></div><a href="#get-started" aria-label="Explore privacy">↗</a></div></article></div></section>
+
+    <section class="quote-band"><div class="quote-inner section-wrap"><span class="quote-mark">“</span><blockquote>The best ideas don’t arrive fully formed. They arrive when someone gives them a little space.</blockquote><div class="quote-byline"><span class="quote-line"></span> A THOUGHT WORTH KEEPING <span class="quote-star">✳</span></div></div></section>
+
+    <section class="pricing section-wrap" id="pricing"><div class="pricing-head"><div><span class="section-kicker">ROOM TO GROW</span><h2>Start with a thought.<br /><em>See where it goes.</em></h2></div><p>Try Ravion for free. Find your rhythm. Take it from there.</p></div><div class="pricing-panel"><div class="pricing-left"><span class="pricing-label"><span class="pricing-dot"></span> FOR THE CURIOUS</span><h3>Ravion, free.</h3><p>Everything you need to find out what happens when you have a better thought partner.</p><a href="#get-started" class="button button-dark">Get started for free <span class="arrow">↗</span></a><span class="no-card">No credit card. No pressure. Just possibility.</span></div><div class="pricing-right"><span class="included-label">A LITTLE SOMETHING FOR EVERY DAY</span><ul><li><span>✳</span> Access to Sage, Spark, and Atlas</li><li><span>✳</span> A thoughtful daily message allowance</li><li><span>✳</span> Projects that keep you in flow</li><li><span>✳</span> Provider-powered replies; no Ravion chat history</li><li><span>✳</span> Your ideas, always yours</li></ul><a class="pricing-more" href="#get-started">Want a little more? <span>See Ravion Plus ↗</span></a></div><div class="pricing-stamp">A GOOD<br />PLACE TO<br />BEGIN <span>✳</span></div></div></section>
+
+    <section class="final-cta"><div class="final-art"><div class="final-orb"></div><div class="final-ring ring-one"></div><div class="final-ring ring-two"></div></div><div class="final-content"><span class="section-kicker">YOUR NEXT THOUGHT IS A GOOD PLACE TO START</span><h2>Where will your<br /><em>mind take you?</em></h2><a href="#get-started" class="button button-light">Let’s find out <span class="arrow">↗</span></a></div></section>
+  </main>
+  <footer class="site-footer"><div class="footer-top"><a class="wordmark footer-wordmark" href="#top"><span class="brand-mark"><i></i><i></i><i></i><i></i></span>ravion</a><p>Intelligence, in motion.</p><a href="#top" class="back-top">BACK TO THE TOP ↑</a></div><div class="footer-bottom"><span>© 2025 RAVION, INC.</span><div class="footer-links"><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="mailto:hello@ravion.ai">Say hello ↗</a></div><span>MADE FOR WHAT’S NEXT <span class="footer-star">✳</span></span></div></footer>
+  <script src="/app.js"></script>
+</body>
+</html>

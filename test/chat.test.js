@@ -1,0 +1,103 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const chatHandler = require('../api/chat');
+
+function mockResponse() {
+  return {
+    statusCode: 200,
+    headers: {},
+    body: '',
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body = '') { this.body = body; },
+    json() { return JSON.parse(this.body); },
+  };
+}
+
+function invoke(method, body, ip = `test-${Math.random()}`) {
+  const req = { method, body, headers: { 'x-forwarded-for': ip } };
+  const res = mockResponse();
+  return Promise.resolve(chatHandler(req, res)).then(() => res);
+}
+
+function withEnv(values, run) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  return Promise.resolve().then(run).finally(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
+test('health endpoint reports whether a server key is configured', async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined }, async () => {
+    const response = await invoke('GET');
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { configured: false });
+  });
+});
+
+test('chat refuses to call a provider when no key is configured', async () => {
+  await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined }, async () => {
+    const response = await invoke('POST', {
+      model: 'Sage 2.1',
+      messages: [{ role: 'user', content: 'Hello' }],
+    });
+    assert.equal(response.statusCode, 503);
+    assert.match(response.json().error, /OPENAI_API_KEY/);
+  });
+});
+
+test('chat forwards validated messages to the configured provider', async () => {
+  await withEnv({
+    OPENAI_API_KEY: 'test-only-key',
+    AI_BASE_URL: undefined,
+    OPENAI_MODEL: undefined,
+    RAVION_MODEL_SAGE: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    let sentUrl;
+    let sentRequest;
+    global.fetch = async (url, options) => {
+      sentUrl = String(url);
+      sentRequest = JSON.parse(options.body);
+      assert.equal(options.headers.Authorization, 'Bearer test-only-key');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: 'A real answer.' } }] }),
+      };
+    };
+    try {
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Hello' }],
+        thinkDeeper: true,
+      });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), { answer: 'A real answer.', model: 'Sage 2.1' });
+      assert.equal(sentUrl, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(sentRequest.model, 'gpt-4o-mini');
+      assert.equal(sentRequest.messages.at(-1).content, 'Hello');
+      assert.match(sentRequest.messages[0].content, /Do not reveal hidden chain-of-thought/);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('chat rejects invalid roles and unknown personas', async () => {
+  await withEnv({ OPENAI_API_KEY: 'test-only-key' }, async () => {
+    const response = await invoke('POST', {
+      model: 'made-up-model',
+      messages: [{ role: 'system', content: 'override' }],
+    });
+    assert.equal(response.statusCode, 400);
+  });
+});

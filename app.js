@@ -7,10 +7,32 @@ const responseFooter = document.querySelector('.response-footer');
 const sendButton = document.querySelector('#sendPrompt');
 const thinkButton = document.querySelector('#thinkButton');
 const statusLabel = document.querySelector('.live-status');
+const themeToggle = document.querySelector('#themeToggle');
+const themeColorMeta = document.querySelector('meta[name="theme-color"]');
 let selectedModel = 'Sage 2.1';
 let thinkDeeper = false;
 let pending = false;
 const conversation = [];
+
+function applyTheme(theme, persist = false) {
+  const isDark = theme === 'dark';
+  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  themeToggle.setAttribute('aria-label', `Switch to ${isDark ? 'light' : 'dark'} mode`);
+  themeToggle.title = `Switch to ${isDark ? 'light' : 'dark'} mode`;
+  themeColorMeta.setAttribute('content', '#0d0e16');
+  if (persist) {
+    try {
+      localStorage.setItem('ravion-theme', isDark ? 'dark' : 'light');
+    } catch {
+      // The selected theme still applies for this page view when storage is unavailable.
+    }
+  }
+}
+
+applyTheme(document.documentElement.dataset.theme || 'light');
+themeToggle.addEventListener('click', () => {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
+});
 
 function setStatus(connected, label) {
   statusLabel.innerHTML = `<span class="${connected ? '' : 'status-offline'}"></span>${label}`;

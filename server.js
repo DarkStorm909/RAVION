@@ -62,7 +62,7 @@ const server = http.createServer(async (req, res) => {
         let raw = '';
         for await (const chunk of req) {
           raw += chunk;
-          if (raw.length > 64 * 1024) {
+          if (raw.length > 2 * 1024 * 1024) {
             res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ error: 'Request is too large.' }));
             return;
@@ -87,6 +87,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (pathname === '/') pathname = '/index.html';
+  if (pathname === '/chat') pathname = '/chat.html';
   const filePath = path.resolve(root, `.${pathname}`);
   if (!filePath.startsWith(`${root}${path.sep}`) || pathname.split('/').some((part) => part.startsWith('.'))) {
     res.writeHead(404).end('Not found');

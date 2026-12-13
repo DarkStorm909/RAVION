@@ -30,3 +30,16 @@ test('theme toggle supports saved preference and accessible mode labels', () => 
   assert.match(html, /href="\/concept\.css"/);
   assert.match(html, /class="hero-content-shell"/);
 });
+
+test('dedicated chat page exposes responsive composer and supported file inputs', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'chat.html'), 'utf8');
+  const config = fs.readFileSync(path.join(__dirname, '..', 'vite.config.mjs'), 'utf8');
+  const vercel = fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'chat.css'), 'utf8');
+  assert.match(page, /id="chatMessages"/);
+  assert.match(page, /id="fileInput"/);
+  assert.match(page, /\.txt,.md,.csv,.json,.yaml,.yml,.log/);
+  assert.match(config, /chat\.html/);
+  assert.match(vercel, /"source": "\/chat"/);
+  assert.match(css, /@media \(max-width: 680px\)/);
+});

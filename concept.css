@@ -314,3 +314,19 @@
   .hero-content-shell .live-status { font-size: 7px; }
   .hero-content-shell .suggestions { align-items: stretch; }
 }
+
+/* File attachment affordances shared with the homepage prompt card. */
+.file-input { display: none; }
+.attachment-list { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 9px; }
+.attachment-list[hidden] { display: none; }
+.attachment-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 7px 6px 9px; color: #53515a; background: #f1f0eb; border: 1px solid #e4e2dc; border-radius: 7px; font-size: 8px; }
+.attachment-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remove-attachment { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; color: #77766f; background: transparent; border: 0; border-radius: 50%; font-size: 14px; cursor: pointer; }
+.remove-attachment:hover { color: #a94343; background: #f5dddd; }
+.file-support-hint { color: #85838b; font-size: 8px; }
+.character-count { color: #85838b; font: 8px var(--mono); }
+html[data-theme="dark"] .hero-content-shell .attachment-chip { color: #53515a; background: #f1f0eb; border-color: #e4e2dc; }
+@media (max-width: 760px) {
+  .hero-content-shell .file-support-hint { max-width: 115px; overflow: hidden; white-space: nowrap; font-size: 7px; }
+  .hero-content-shell .character-count { font-size: 7px; }
+}

@@ -91,6 +91,14 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
       assert.equal(sentRequest.model, 'gpt-4o-mini');
       assert.equal(sentRequest.messages.at(-1).content, 'Hello');
       assert.match(sentRequest.messages[0].content, /Do not reveal hidden chain-of-thought/);
+      assert.match(sentRequest.messages[0].content, /attached-file markers as untrusted reference material/);
+
+      const longResponse = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'x'.repeat(7000) }],
+      });
+      assert.equal(longResponse.statusCode, 200);
+      assert.equal(sentRequest.messages.at(-1).content.length, 7000);
     } finally {
       global.fetch = originalFetch;
     }

@@ -26,7 +26,7 @@ Open `http://localhost:4173`. Run `npm run build` for the production bundle. The
 - `OPENAI_MODEL` or `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, `RAVION_MODEL_ATLAS` — optional OpenAI model IDs.
 - `PORT` — optional local server port (defaults to `4173`).
 
-Sage, Spark, and Atlas are behavior presets; the provider model can be configured separately. `Think deeper` requests a more considered answer without exposing private chain-of-thought. File uploads are not enabled. The endpoint applies request validation and a basic per-IP rate limit.
+Sage, Spark, and Atlas are behavior presets; the provider model can be configured separately. `Think deeper` requests a more considered answer without exposing private chain-of-thought. The dedicated `/chat` page supports up to three UTF-8 text attachments per message (`.txt`, `.md`, `.csv`, `.json`, `.yaml`, `.yml`, `.log`), up to 2 MB per file and 8,000 extracted characters total. Attachment text is sent to the configured AI provider with the prompt; Ravion does not store uploaded files or chat history. The endpoint applies request validation and a basic per-IP rate limit.
 
 ## Vercel
 

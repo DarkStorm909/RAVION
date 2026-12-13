@@ -23,12 +23,32 @@ python3 -m http.server 8080
 
 ## Features
 
+- **Five time-of-day / weather themes** — *day*, *sunset*, *night*, *rain*
+  and *snow*. Each one repaints the entire world: sky gradient, sun or moon,
+  mountain ridges, grass, asphalt, rumble strips, trees and clouds. Rain adds
+  falling streaks and a wet sheen on the road; snow adds drifting flakes and a
+  white winter landscape; night adds twinkling stars and a cratered moon.
+- **Settings menu** — open it from the title screen or mid-race (it pauses the
+  game and drops you straight back into the action). Everything is saved to
+  `localStorage` and restored on the next visit:
+  - **Theme picker** with live preview swatches
+  - **Graphics quality** — *High* / *Low* (low disables backdrop blur)
+  - **Difficulty** — *Easy* / *Normal* / *Hard*, changing traffic density
+    (16 / 22 / 30 cars), traffic speed, top speed and score multiplier
+  - **Sound effects**, **haptic feedback**, **camera shake**, **FPS counter**
+  - **Best score** with a reset button
 - **Pseudo-3D road engine** — segmented track with curves, hills, hillside
   parallax, fog and rumble strips.
-- **Traffic** — AI cars with lane discipline; they are recycled ahead of you
-  so the road never runs empty.
+- **Layered scenery** — dense pine forests with two-tone foliage and trunks,
+  bushes, roadside boulders, blue distance signs and red-and-white marker
+  posts, all randomised along the road and rebuilt on every theme change.
+- **Traffic** — AI cars with lane discipline and four body shapes (coupe,
+  hatch, van, truck) in random colours; they are recycled ahead of you so the
+  road never runs empty. They stay visible right up to the moment of impact.
 - **Nitro boost** — drains the bar for a 1.55× top speed, score multiplier,
-  speed lines and exhaust flames.
+  speed lines and blue exhaust flames. It is **its own throttle**: holding the
+  N₂O paddle on a phone accelerates the car without also needing the gas
+  button.
 - **Scoring** — points per distance/speed, 2× while boosting, +200 per near-miss
   overtake, +50 per clean pass.
 - **Crash & wreck** — barrel-roll wreck animation with momentum slide, crash
@@ -52,6 +72,9 @@ python3 -m http.server 8080
 | Pause | `P` / `Esc` |
 | Mute | `M` |
 
+Settings are available from the title screen (⚙ **SETTINGS**) and from the
+pause card, on both desktop and mobile.
+
 ### Mobile / touch
 
 Touch controls appear automatically on touch devices and the keyboard hints
@@ -61,6 +84,7 @@ are hidden:
 - **Gas / brake** — two round pedals, bottom-right
 - **N₂O** — a paddle that also shows the live nitro charge
 - **Pause** — top-right; opens the pause card with a Resume button
+- **Settings** — from the title screen or from the pause card
 
 All controls use **multi-touch**: you can hold the gas with one thumb and steer
 with the other at the same time. Buttons use Pointer Events with pointer capture

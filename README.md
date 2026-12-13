@@ -133,4 +133,10 @@ stamps camera-facing quads.
 **Requirements:** WebGL 2 — any current Chrome, Edge, Firefox or Safari. If it
 is unavailable the game shows a clear message instead of a black screen.
 
+The game also runs in browsers that block site storage (private mode, Brave
+shields, Safari with cookies disabled). Settings and the best score simply
+aren't remembered there — nothing else changes. A lost GPU context (an iOS
+background/resume, a driver reset) rebuilds the scene instead of leaving the
+canvas black.
+
 Single file: **`index.html`**.

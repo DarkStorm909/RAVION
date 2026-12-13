@@ -665,6 +665,21 @@
    - Web Audio engine sound
    ============================================================ */
 
+// ---------- Safe storage ----------
+// Browsers with site storage blocked (private mode, Brave shields, Safari
+// "block all cookies", Chrome sandboxed iframes) THROW on any localStorage
+// access. Reading it unguarded at top level kills the entire script before
+// the renderer ever starts, which showed up as a black canvas under a dead
+// menu. Everything goes through here instead.
+const store = {
+  get(key) {
+    try { return window.localStorage.getItem(key); } catch (err) { return null; }
+  },
+  set(key, value) {
+    try { window.localStorage.setItem(key, value); return true; } catch (err) { return false; }
+  },
+};
+
 // ---------- Canvas ----------
 const canvas = document.getElementById("game");
 // NOTE: no 2D context is created — binding "webgl2" on a canvas is exclusive,
@@ -1172,6 +1187,20 @@ function initGL(canvas) {
   gl.enable(gl.DEPTH_TEST);
   gl.disable(gl.CULL_FACE);
   glOK = true;
+  return true;
+}
+
+// Rebuild every GL-side resource after a context loss. Textures, buffers and
+// programs all die with the context, so the whole asset set is re-uploaded.
+function rebuildGLResources() {
+  buildFlameMesh();
+  if (!initWeather()) return false;
+  seedWeatherParticles();
+  buildSprites();
+  applyTheme(settings.theme);
+  buildTrack();
+  fitCanvas();
+  buildAllAssets();
   return true;
 }
 
@@ -2469,7 +2498,8 @@ let shake = 0;
 let countdownT = 0;
 let crashT = 0;
 const CRASH_DUR = 1.6;
-let bestScore = parseInt(localStorage.getItem("ravion_best") || "0", 10) || 0;
+let bestScore = parseInt(store.get("ravion_best") || "0", 10) || 0;
+if (!Number.isFinite(bestScore) || bestScore < 0) bestScore = 0;
 let muted = false;
 let nearMissLock = 0;
 let graceT = 0;              // brief invulnerability at race start
@@ -2688,7 +2718,7 @@ let settings = Object.assign({}, DEFAULT_SETTINGS);
 
 function loadSettings() {
   try {
-    const raw = localStorage.getItem("ravion_settings");
+    const raw = store.get("ravion_settings");
     if (raw) {
       const parsed = JSON.parse(raw);
       for (const k of Object.keys(DEFAULT_SETTINGS)) {
@@ -2699,7 +2729,7 @@ function loadSettings() {
 }
 
 function saveSettings() {
-  try { localStorage.setItem("ravion_settings", JSON.stringify(settings)); } catch (err) {}
+  store.set("ravion_settings", JSON.stringify(settings));
 }
 
 function applySettings() {
@@ -2791,7 +2821,7 @@ function finishCrash() {
   const isRecord = final > bestScore;
   if (isRecord) {
     bestScore = final;
-    try { localStorage.setItem("ravion_best", String(bestScore)); } catch (err) {}
+    store.set("ravion_best", String(bestScore));
   }
   $("final-score").textContent = final.toLocaleString() + " pts";
   $("final-stats").innerHTML =
@@ -2924,7 +2954,7 @@ if (settingsReset) {
   settingsReset.onclick = () => {
     if (!confirm("Reset best score on this device?")) return;
     bestScore = 0;
-    try { localStorage.setItem("ravion_best", "0"); } catch (err) {}
+    store.set("ravion_best", "0");
     const bl = document.getElementById("best-line");
     if (bl) bl.innerHTML = "BEST SCORE: <b>0</b>";
     renderSettingsUI();
@@ -3105,17 +3135,40 @@ let hudTick = 0;
 let simClock = 0;   // total simulated seconds; tests use it to reason about drift
 
 // ---------- Boot ----------
+// A visible message instead of a silent black screen, whatever goes wrong.
+function showFatal(title, detail) {
+  const el = document.getElementById("menu");
+  if (!el) return;
+  el.innerHTML = '<h1 class="logo">RAVION</h1>' +
+    '<p class="tagline">' + title + '<br>' + (detail || "") + '</p>' +
+    '<p class="tagline" style="font-size:12px;opacity:.6;margin-top:14px">' +
+    'Reload to try again.</p>';
+  el.classList.remove("hidden");
+}
+
+// A GPU reset (iOS backgrounding, driver crash, laptop sleep) fires
+// webglcontextlost and leaves the canvas black forever unless it is handled.
+let contextLost = false;
+canvas.addEventListener("webglcontextlost", (e) => {
+  e.preventDefault();          // tells the browser we intend to recover
+  contextLost = true;
+  glOK = false;
+}, false);
+canvas.addEventListener("webglcontextrestored", () => {
+  contextLost = false;
+  gl = null;
+  if (!initGL(canvas)) { showFatal("The 3D engine could not restart."); return; }
+  rebuildGLResources();
+  lastTime = performance.now();
+}, false);
+
 loadSettings();
 
 const glReady = initGL(canvas);
 if (!glReady) {
   // No WebGL2: say so plainly instead of showing a black screen.
-  const el = document.getElementById("menu");
-  if (el) {
-    el.innerHTML = '<h1 class="logo">RAVION</h1>' +
-      '<p class="tagline">This browser cannot run the 3D engine.<br>' +
-      'WebGL&nbsp;2 is required — try a current Chrome, Safari or Firefox.</p>';
-  }
+  showFatal("This browser cannot run the 3D engine.",
+            "WebGL&nbsp;2 is required — try a current Chrome, Safari or Firefox.");
 } else {
   buildFlameMesh();
   initWeather() && seedWeatherParticles();
@@ -3132,6 +3185,8 @@ if (!glReady) {
 
 function frame3D(now) {
   requestAnimationFrame(frame3D);
+  // Stay alive while the GPU context is rebuilding.
+  if (contextLost || !glOK) { updateHUD(); return; }
   let dt = (now - lastTime) / 1000;
   lastTime = now;
   if (!(dt > 0)) dt = 0.016;

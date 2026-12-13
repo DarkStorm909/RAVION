@@ -13,7 +13,7 @@ dynamic sky.
 ## Play
 
 **Live (hosted on Vercel):**
-https://ravion-tau.vercel.app
+https://ravion-game.vercel.app
 
 Deployed from `main`, so that URL always serves the latest merged version.
 

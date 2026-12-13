@@ -1,0 +1,14 @@
+{
+  "name": "ravion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RAVION — a browser-based pseudo-3D arcade racing game (single static file).",
+  "scripts": {
+    "dev": "python3 -m http.server 8080",
+    "build": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('index.html','dist/index.html');if(fs.existsSync('screenshot.png'))fs.copyFileSync('screenshot.png','dist/screenshot.png');if(fs.existsSync('mobile-screenshot.png'))fs.copyFileSync('mobile-screenshot.png','dist/mobile-screenshot.png');\"",
+    "start": "python3 -m http.server 8080"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

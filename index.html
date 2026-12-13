@@ -39,6 +39,14 @@
     box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.06);
     background: #000;
   }
+  /* Phones / tablets: fill the whole screen, no letterbox bars */
+  body.touch canvas {
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    border-radius: 0;
+    box-shadow: none;
+  }
 
   /* ---------- HUD ---------- */
   #hud {
@@ -87,12 +95,16 @@
   .overlay {
     position: fixed; inset: 0;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: rgba(4, 6, 14, .72);
-    backdrop-filter: blur(4px);
+    background: rgba(4, 6, 14, .82);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     z-index: 10;
     text-align: center;
-    padding: 20px;
+    padding: 20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left));
   }
+  /* dim the on-screen controls whenever a card is showing */
+  body.touch #touch { transition: opacity .18s; }
+  body.touch:has(.overlay:not(.hidden)) #touch { opacity: 0; pointer-events: none; }
   .overlay.hidden { display: none; }
   .title {
     font-size: clamp(44px, 9vw, 96px);
@@ -135,6 +147,9 @@
     border-radius: 14px;
     padding: 18px 24px;
   }
+  body.touch .controls-grid { display: none; }
+  .touch-hint { display: none; margin-top: 26px; font-size: 13px; letter-spacing: 1px; opacity: .75; line-height: 1.9; }
+  body.touch .touch-hint { display: block; }
   .controls-grid kbd {
     font-family: inherit;
     background: rgba(255,255,255,.12);
@@ -165,36 +180,229 @@
   #touch {
     position: fixed; inset: 0;
     display: none;
-    z-index: 5;
+    z-index: 6;
     pointer-events: none;
+    /* keep clear of notches / home bars */
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+             max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    box-sizing: border-box;
   }
   body.touch #touch { display: block; }
+
+  /* pedal / button base */
   .tbtn {
     position: absolute;
     pointer-events: auto;
-    width: 76px; height: 76px;
-    border-radius: 50%;
-    background: rgba(255,255,255,.1);
-    border: 1px solid rgba(255,255,255,.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
     color: #fff;
-    font-size: 30px;
-    display: flex; align-items: center; justify-content: center;
-    backdrop-filter: blur(3px);
+    background: rgba(12, 16, 30, 0.42);
+    border: 2px solid rgba(255,255,255,0.28);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    transition: background .07s, border-color .07s, transform .07s;
+    user-select: none;
   }
-  .tbtn.pressed { background: rgba(255,61,90,.5); }
-  #t-left  { left: 16px;  bottom: 110px; }
-  #t-right { left: 108px; bottom: 110px; }
-  #t-gas   { right: 16px; bottom: 200px; }
-  #t-brake { right: 16px; bottom: 110px; }
-  #t-nitro { right: 108px; bottom: 110px; font-size: 15px; font-weight: 800; }
+  .tbtn.pressed {
+    background: rgba(255, 61, 90, 0.55);
+    border-color: rgba(255,255,255,0.85);
+    transform: scale(0.94);
+  }
+  .tbtn .lbl {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    opacity: .95;
+    text-shadow: 0 1px 3px rgba(0,0,0,.6);
+  }
+  .tbtn svg { display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+
+  /* ---- Steering: a wide rocker pad, thumb-friendly, bottom-left ---- */
+  #steer-pad {
+    position: absolute;
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    width: 200px;
+    height: 92px;
+    display: flex;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .steer-btn {
+    pointer-events: auto;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 22px;
+    background: rgba(12, 16, 30, 0.42);
+    border: 2px solid rgba(255,255,255,0.28);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    transition: background .07s, border-color .07s, transform .07s;
+  }
+  .steer-btn.pressed {
+    background: rgba(255, 61, 90, 0.55);
+    border-color: rgba(255,255,255,0.85);
+    transform: scale(0.96);
+  }
+
+  /* ---- Pedals: bottom-right, thumb arc ---- */
+  #pedals {
+    position: absolute;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    width: 168px;
+    height: 168px;
+    pointer-events: none;
+  }
+  .pedal {
+    position: absolute;
+    pointer-events: auto;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(12, 16, 30, 0.42);
+    border: 2px solid rgba(255,255,255,0.28);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    transition: background .07s, border-color .07s, transform .07s;
+  }
+  .pedal.pressed {
+    background: rgba(255, 61, 90, 0.55);
+    border-color: rgba(255,255,255,0.85);
+    transform: scale(0.94);
+  }
+  #t-gas   { width: 96px; height: 96px; right: 0;    bottom: 0; }
+  #t-brake { width: 78px; height: 78px; left: 0;     bottom: 10px; }
+  /* pedal glyphs */
+  #t-gas svg   { width: 34px; height: 34px; }
+  #t-brake svg { width: 28px; height: 28px; }
+
+  /* ---- Nitro: a paddle above the pedals, right thumb reach ---- */
+  #t-nitro {
+    position: absolute;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 176px);
+    width: 118px;
+    height: 52px;
+    border-radius: 27px;
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: linear-gradient(135deg, rgba(55,198,255,.30), rgba(122,92,255,.30));
+    border: 2px solid rgba(120, 200, 255, 0.55);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    color: #dff4ff;
+    font-weight: 900;
+    font-size: 13px;
+    letter-spacing: 1.5px;
+    transition: background .07s, border-color .07s, transform .07s;
+  }
+  #t-nitro.pressed {
+    background: linear-gradient(135deg, rgba(90,225,255,.85), rgba(150,120,255,.85));
+    border-color: #fff;
+    transform: scale(0.97);
+  }
+  #t-nitro .nbar {
+    width: 34px; height: 6px;
+    border-radius: 4px;
+    background: rgba(0,0,0,.45);
+    overflow: hidden;
+  }
+  #t-nitro .nbar > i {
+    display: block; height: 100%; width: 100%;
+    background: linear-gradient(90deg, #37c6ff, #7a5cff);
+    transform-origin: left center;
+    transition: transform .12s linear;
+  }
+  /* pause button, top-right, always reachable */
+  #t-pause {
+    position: absolute;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    width: 46px; height: 46px;
+    border-radius: 14px;
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(12, 16, 30, 0.42);
+    border: 2px solid rgba(255,255,255,0.28);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+  #t-pause svg { width: 16px; height: 16px; }
+
+  /* Landscape phones are short: shrink controls to keep the road visible */
+  @media (max-height: 480px) {
+    #steer-pad { width: 150px; height: 68px; }
+    .steer-btn { border-radius: 18px; }
+    #pedals { width: 128px; height: 128px; }
+    #t-gas { width: 76px; height: 76px; }
+    #t-brake { width: 58px; height: 58px; }
+    #t-gas svg { width: 28px; height: 28px; }
+    #t-brake svg { width: 23px; height: 23px; }
+    .steer-btn svg { width: 28px; height: 28px; }
+    /* landscape: nitro sits above the steer pad, out of the car's way */
+    #t-nitro {
+      width: 104px; height: 40px;
+      right: auto;
+      left: max(12px, env(safe-area-inset-left));
+      bottom: calc(max(10px, env(safe-area-inset-bottom)) + 76px);
+      font-size: 11px; letter-spacing: 1px; gap: 6px;
+    }
+    #t-nitro .nbar { width: 28px; height: 5px; }
+    #t-pause { width: 38px; height: 38px; border-radius: 11px; }
+    #t-pause svg { width: 13px; height: 13px; }
+    body.touch #hud-score { padding: 5px 10px; }
+    body.touch #hud-score .val { font-size: 20px; }
+    body.touch #hud-dist  { top: calc(max(8px, env(safe-area-inset-top)) + 58px); padding: 5px 10px; }
+    body.touch #hud-dist .val { font-size: 15px; }
+    body.touch #hud-speed .val { font-size: 22px; }
+  }
+
   @media (max-width: 640px) {
     #hud-speed .val { font-size: 30px; }
     .hud-box { min-width: 104px; padding: 8px 12px; }
-    #hud-nitro { bottom: 96px; }
-    #hud-dist { top: 88px; }
     .controls-grid { font-size: 12px; padding: 14px 16px; }
   }
+
+  /* ---- On-screen controls own the bottom of the screen: move HUD out of their way ---- */
+  body.touch #hud-score { top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); }
+  body.touch #hud-dist  { top: calc(max(10px, env(safe-area-inset-top)) + 74px); left: max(10px, env(safe-area-inset-left)); }
+  /* speed tucks under the pause button, top-right, clear of the pedals */
+  body.touch #hud-speed {
+    right: max(10px, env(safe-area-inset-right));
+    top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+    bottom: auto;
+    min-width: 0;
+    padding: 6px 12px;
+    text-align: right;
+  }
+  body.touch #hud-speed .val { font-size: 26px; }
+  body.touch #hud-speed .unit { font-size: 10px; }
+  body.touch #hud-speed .bar { display: none; }
+  /* the paddle carries the nitro meter on touch, so hide the dupe */
+  body.touch #hud-nitro { display: none; }
+  /* centre the announcement above the car, not over the HUD */
+  body.touch #hud-msg { top: 34%; font-size: clamp(34px, 11vw, 70px); }
 </style>
 </head>
 <body>
@@ -211,11 +419,43 @@
 
 <!-- Touch controls -->
 <div id="touch">
-  <div class="tbtn" id="t-left">◀</div>
-  <div class="tbtn" id="t-right">▶</div>
-  <div class="tbtn" id="t-gas">▲</div>
-  <div class="tbtn" id="t-brake">▼</div>
-  <div class="tbtn" id="t-nitro">N₂O</div>
+  <div id="steer-pad">
+    <div class="steer-btn" id="t-left" aria-label="Steer left">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+        <path d="M15 5L8 12l7 7" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="steer-btn" id="t-right" aria-label="Steer right">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+        <path d="M9 5l7 7-7 7" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+  </div>
+
+  <div id="pedals">
+    <div class="pedal" id="t-brake" aria-label="Brake">
+      <svg viewBox="0 0 24 24" fill="none">
+        <path d="M5 9l7 7 7-7" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="pedal" id="t-gas" aria-label="Accelerate">
+      <svg viewBox="0 0 24 24" fill="none">
+        <path d="M5 15l7-7 7 7" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+  </div>
+
+  <div id="t-nitro" aria-label="Nitro boost">
+    <span>N₂O</span>
+    <span class="nbar"><i id="touch-nitro-fill"></i></span>
+  </div>
+
+  <div id="t-pause" aria-label="Pause">
+    <svg viewBox="0 0 24 24" fill="#fff">
+      <rect x="6" y="4" width="4" height="16" rx="1.5"/>
+      <rect x="14" y="4" width="4" height="16" rx="1.5"/>
+    </svg>
+  </div>
 </div>
 
 <!-- Start overlay -->
@@ -224,6 +464,9 @@
   <div class="subtitle">BROWSER RACING</div>
   <button class="btn" id="btn-start">START ENGINE</button>
   <div class="best" id="best-line">BEST SCORE: <b>0</b></div>
+  <div class="touch-hint">
+    Steer with the pads at the bottom-left<br>Gas &amp; brake at the bottom-right · N₂O to boost
+  </div>
   <div class="controls-grid">
     <span><kbd>↑</kbd> / <kbd>W</kbd></span><span>Accelerate</span>
     <span><kbd>↓</kbd> / <kbd>S</kbd></span><span>Brake / Reverse</span>
@@ -272,6 +515,25 @@ function fitCanvas() {
   H = Math.max(180, Math.round(cssH * scale));
   canvas.width = W;
   canvas.height = H;
+  layoutForAspect();
+}
+
+// Portrait screens get a taller canvas but the projection must not stretch the
+// road vertically, so vertical scale is capped relative to width and the
+// vanishing point is raised to fill the extra height with road + sky.
+function layoutForAspect() {
+  const aspect = H / W;              // 16:9 -> 0.5625
+  PERSPECTIVE_SCALE = H / 2;         // standard perspective divide
+  // Lift the horizon as the screen gets taller so the road gets the extra
+  // height. The camera looks down the road, so the tarmac always fills from
+  // the horizon down to the bottom edge.
+  const t = Math.min(1, Math.max(0, (aspect - 0.5625) / (1.9 - 0.5625)));
+  horizonY = H * (0.57 - 0.20 * t);
+  // On tall screens the on-screen controls own the bottom ~15% of the view;
+  // lift the car so it sits on the visible road rather than behind the pads.
+  // Lift the car clear of the control band on tall screens; on short landscape
+  // screens just give it enough headroom that the bumper isn't cut off.
+  playfieldLift = t > 0.02 ? H * 0.19 * t : H * 0.045;
 }
 
 // ---------- Tuning ----------
@@ -284,7 +546,7 @@ const DRAW_DIST    = 340;                  // segments drawn ahead
 const FOV          = 100;                  // horizontal field of view (deg)
 const CAM_DEPTH    = 1 / Math.tan((FOV / 2) * Math.PI / 180);
 const PLAYER_Z     = CAM_H * CAM_DEPTH;    // camera -> player distance
-const CENTRIFUGAL  = 0.18;                 // outward push in curves
+const CENTRIFUGAL  = 0.42;                 // outward pull in curves (max 0.55/s)
 
 const MAX_SPEED    = SEG_LEN * 44;         // ≈ 176 km/h; closing speed leaves room to react
 const NITRO_MAX    = MAX_SPEED * 1.55;
@@ -510,23 +772,103 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && state === STATE.RACING) togglePause();
 });
 
-// Touch controls
-if ("ontouchstart" in window) document.body.classList.add("touch");
-function bindTouch(id, key) {
+// ---------- Touch controls ----------
+// Pointer events give us reliable multi-touch (steer + gas + nitro at once)
+// on every modern mobile browser, with touch events as a fallback.
+const TOUCH_IDS = { "t-left": "left", "t-right": "right", "t-gas": "up", "t-brake": "down", "t-nitro": "nitro" };
+const isTouchDevice = ("ontouchstart" in window) ||
+  (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+  (navigator.maxTouchPoints || 0) > 0;
+if (isTouchDevice) document.body.classList.add("touch");
+
+// Track which pointer is holding which button so sliding a thumb off a button
+// releases only that button, and multiple simultaneous presses all work.
+const activePointers = new Map();   // pointerId -> buttonId
+
+function pressButton(btn, on) {
+  const el = document.getElementById(btn);
+  if (!el) return;
+  const key = TOUCH_IDS[btn];
+  if (key) keys[key] = on;
+  el.classList.toggle("pressed", on);
+}
+
+function releasePointer(e) {
+  const btn = activePointers.get(e.pointerId);
+  if (btn === undefined) return;
+  activePointers.delete(e.pointerId);
+  // only release the key if no other pointer still holds the same button
+  let stillHeld = false;
+  for (const b of activePointers.values()) if (b === btn) stillHeld = true;
+  if (!stillHeld) pressButton(btn, false);
+}
+
+function bindTouch(id) {
   const el = document.getElementById(id);
   if (!el) return;
-  const on  = (e) => { e.preventDefault(); keys[key] = true;  el.classList.add("pressed"); };
-  const off = (e) => { e.preventDefault(); keys[key] = false; el.classList.remove("pressed"); };
-  el.addEventListener("touchstart", on,  { passive: false });
-  el.addEventListener("touchend", off,   { passive: false });
-  el.addEventListener("touchcancel", off,{ passive: false });
-  el.addEventListener("mousedown", on);
-  el.addEventListener("mouseup", off);
-  el.addEventListener("mouseleave", off);
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    // Pointer capture keeps this button receiving events for this finger even
+    // if it slides slightly, so we always get the matching pointerup.
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    activePointers.set(e.pointerId, id);
+    pressButton(id, true);
+    initAudio();
+  });
+  // IMPORTANT: do not release on pointerleave. Browsers fire pointerleave on the
+  // first button when a second finger goes down, which would kill a held input.
+  el.addEventListener("pointerup", releasePointer);
+  el.addEventListener("pointercancel", releasePointer);
+  el.addEventListener("lostpointercapture", releasePointer);
+  // stop iOS double-tap zoom / context menu on the control
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
 }
-bindTouch("t-left", "left");  bindTouch("t-right", "right");
-bindTouch("t-gas", "up");     bindTouch("t-brake", "down");
-bindTouch("t-nitro", "nitro");
+
+function bindFallbackTouch(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const inside = (e) => {
+    const r = el.getBoundingClientRect();
+    const t = e.changedTouches ? e.changedTouches[0] : e;
+    return t.clientX >= r.left && t.clientX <= r.right && t.clientY >= r.top && t.clientY <= r.bottom;
+  };
+  el.addEventListener("touchstart", (e) => {
+    e.preventDefault(); pressButton(id, true); initAudio();
+  }, { passive: false });
+  el.addEventListener("touchend", (e) => { e.preventDefault(); pressButton(id, false); }, { passive: false });
+  el.addEventListener("touchcancel", (e) => { e.preventDefault(); pressButton(id, false); }, { passive: false });
+}
+
+const supportsPointer = "PointerEvent" in window;
+for (const id of Object.keys(TOUCH_IDS)) {
+  if (supportsPointer) bindTouch(id); else bindFallbackTouch(id);
+}
+
+// pause button
+const pauseBtn = document.getElementById("t-pause");
+if (pauseBtn) {
+  const doPause = (e) => {
+    e.preventDefault();
+    // ignore taps while a card is up (the card's own buttons handle that)
+    if (state === STATE.CRASHED || state === STATE.GAMEOVER || state === STATE.MENU) return;
+    togglePause();
+  };
+  if (supportsPointer) pauseBtn.addEventListener("pointerdown", doPause);
+  else pauseBtn.addEventListener("touchstart", doPause, { passive: false });
+  pauseBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+// Release everything if the page loses focus mid-press (prevents stuck gas).
+window.addEventListener("blur", () => {
+  for (const id of Object.keys(TOUCH_IDS)) pressButton(id, false);
+  activePointers.clear();
+});
+
+// Mirror the nitro charge onto the nitro paddle.
+function updateTouchNitro() {
+  const fill = document.getElementById("touch-nitro-fill");
+  if (fill) fill.style.transform = "scaleX(" + Math.max(0, Math.min(1, nitro)) + ")";
+}
 
 // ---------- Audio ----------
 let audioCtx = null, engA = null, engB = null, engGain = null;
@@ -605,6 +947,7 @@ function updateHUD() {
   $("dist-val").textContent = (distance / UNITS_PER_KM).toFixed(2) + " km";
   $("nitro-fill").style.width = (nitro * 100) + "%";
   $("hud-nitro").classList.toggle("active", nitroActive);
+  updateTouchNitro();
 }
 
 // ---------- Flow ----------
@@ -720,11 +1063,16 @@ function update(dt) {
   const playerSegment = findSegment(position + PLAYER_Z);
   const speedPct = speed / MAX_SPEED;
 
-  // steering + centrifugal drift
+  // steering
   const dx = dt * STEER * (0.35 + 0.65 * speedPct);
   if (keys.left)  playerX -= dx;
   if (keys.right) playerX += dx;
-  playerX -= dx * speedPct * playerSegment.curve * CENTRIFUGAL;
+
+  // centrifugal drift: a gentle outward pull in curves, independent of steering
+  // rate and clamped so an idle car drifts but never leaves the road by itself
+  const curvePush = playerSegment.curve * CENTRIFUGAL * speedPct * dt;
+  const MAX_PUSH_PER_SEC = 0.55;
+  playerX += Math.max(-MAX_PUSH_PER_SEC, Math.min(MAX_PUSH_PER_SEC, curvePush)) * dt;
 
   // nitro
   nitroActive = keys.nitro && nitro > 0.02 && keys.up;
@@ -790,13 +1138,18 @@ function update(dt) {
 }
 
 // ---------- Projection & sprites ----------
+// Vertical screen position of the vanishing point. On tall/portrait screens we
+// raise it so the road fills more of the screen instead of a thin letterbox.
+let horizonY = 0;          // vanishing point (px from canvas top)
+let playfieldLift = 0;      // px to lift the player car above the canvas bottom
+let PERSPECTIVE_SCALE = 1;  // H-dependent projection factor (see fitCanvas)
 function project(p, camX, camY, camZ) {
   p.camera.x = p.world.x - camX;
   p.camera.y = p.world.y - camY;
   p.camera.z = p.world.z - camZ;
   p.screen.scale = CAM_DEPTH / p.camera.z;
   p.screen.x = W / 2 + (p.screen.scale * p.camera.x * W / 2);
-  p.screen.y = H / 2 - (p.screen.scale * p.camera.y * H / 2);
+  p.screen.y = horizonY - (p.screen.scale * p.camera.y * PERSPECTIVE_SCALE);
   p.screen.w = p.screen.scale * ROAD_W * W / 2;
 }
 
@@ -972,43 +1325,48 @@ function renderSegment(s1, s2, color) {
 }
 
 function drawSky() {
-  const g = ctx.createLinearGradient(0, 0, 0, H * 0.62);
+  const hz = horizonY;
+  const g = ctx.createLinearGradient(0, 0, 0, hz);
   g.addColorStop(0, SKY_TOP);
   g.addColorStop(0.72, SKY_BOT);
   g.addColorStop(1, FOG_COLOR);
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H * 0.62);
+  ctx.fillRect(0, 0, W, hz);
 
   // sun
-  const sunG = ctx.createRadialGradient(W * 0.76, H * 0.17, 0, W * 0.76, H * 0.17, H * 0.16);
+  const sunY = hz * 0.30;
+  const sunR = Math.min(H, W) * 0.16;
+  const sunG = ctx.createRadialGradient(W * 0.76, sunY, 0, W * 0.76, sunY, sunR);
   sunG.addColorStop(0, "rgba(255,246,205,0.95)");
   sunG.addColorStop(0.35, "rgba(255,232,160,0.55)");
   sunG.addColorStop(1, "rgba(255,232,160,0)");
   ctx.fillStyle = sunG;
-  ctx.beginPath(); ctx.arc(W * 0.76, H * 0.17, H * 0.16, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(W * 0.76, sunY, sunR, 0, Math.PI * 2); ctx.fill();
 
-  // far mountains
+  // far mountains (size from width so portrait screens don't get giant peaks)
   const off = (playerX * 46) % (W * 0.5);
+  const mBase = Math.min(W * 0.10, H * 0.055);
   ctx.fillStyle = "#5d7cb6";
   ctx.beginPath();
-  ctx.moveTo(-W * 0.02, H * 0.565);
+  ctx.moveTo(-W * 0.02, hz - mBase * 0.2);
   for (let x = -W * 0.5; x <= W * 1.5; x += W * 0.07) {
-    const hh = H * (0.09 + 0.075 * Math.abs(Math.sin((x + off) * 0.0042)));
-    ctx.lineTo(x, H * 0.565 - hh);
+    const hh = mBase * (1.0 + 0.85 * Math.abs(Math.sin((x + off) * 0.0042)));
+    ctx.lineTo(x, hz - mBase * 0.2 - hh);
   }
-  ctx.lineTo(W * 1.02, H * 0.565);
+  ctx.lineTo(W * 1.02, hz - mBase * 0.2);
   ctx.closePath(); ctx.fill();
 
   // near hills
   const off2 = (playerX * 96) % (W * 0.4);
+  const hBase = Math.min(W * 0.055, H * 0.03);
   ctx.fillStyle = "#3f8347";
   ctx.beginPath();
-  ctx.moveTo(-W * 0.02, H * 0.565);
+  ctx.moveTo(-W * 0.02, hz - hBase * 0.15);
   for (let x = -W * 0.4; x <= W * 1.4; x += W * 0.05) {
-    const hh = H * (0.045 + 0.05 * Math.abs(Math.cos((x + off2) * 0.0058)));
-    ctx.lineTo(x, H * 0.565 - hh);
+    const hh = hBase * (0.75 + 0.9 * Math.abs(Math.cos((x + off2) * 0.0058)));
+    ctx.lineTo(x, hz - hBase * 0.15 - hh);
   }
-  ctx.lineTo(W * 1.02, H * 0.565);
+  ctx.lineTo(W * 1.02, hz - hBase * 0.15);
   ctx.closePath(); ctx.fill();
 }
 
@@ -1117,9 +1475,11 @@ function render() {
   }
   // sized to sit naturally in one lane (road would be 2*roadWAtPlayer px wide)
   const roadWAtPlayer = (CAM_DEPTH / PLAYER_Z) * ROAD_W * (W / 2);
-  const pw = roadWAtPlayer * CAR_SCALE;
+  // in portrait the road is very wide at the bottom of a tall screen; cap the
+  // car size by width so it stays a believable proportion of the view
+  const pw = Math.min(roadWAtPlayer * CAR_SCALE, W * 0.42);
   ctx.save();
-  ctx.translate(W / 2 + steerIn * W * 0.006, H + bounce + lift);
+  ctx.translate(W / 2 + steerIn * W * 0.006, H - playfieldLift + bounce + lift);
   ctx.rotate(tilt + spin);
   drawCar(0, 0, pw, "#ff3d5a", { brake: keys.down, nitro: nitroActive });
   ctx.restore();

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0d0e16" />
+  <meta name="description" content="A focused, private Ravion chat workspace for ideas, drafts, and thoughtful questions." />
+  <title>Chat with Ravion</title>
+  <script>
+    try {
+      const savedTheme = localStorage.getItem('ravion-theme');
+      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    } catch {
+      document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/theme.css" />
+  <link rel="stylesheet" href="/chat.css" />
+</head>
+<body class="chat-page">
+  <header class="chat-header">
+    <a class="wordmark" href="/" aria-label="Ravion home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Ravion</a>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a href="/">Home</a><a href="/#models">Models</a><a href="/#pricing">Pricing</a>
+    </nav>
+    <div class="chat-header-actions">
+      <button class="clear-chat-button" id="clearChat" type="button"><span aria-hidden="true">＋</span> New chat</button>
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to dark mode" title="Switch to dark mode"><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.2A8.3 8.3 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" /></svg><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg></button>
+      <button class="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span></button>
+      <a class="home-link" href="/">Back to Ravion <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main class="chat-app">
+    <aside class="chat-sidebar" aria-label="Chat tools">
+      <div class="sidebar-kicker">YOUR WORKSPACE</div>
+      <div class="session-card"><span class="session-icon">✳</span><div><strong>Private session</strong><small>Chats aren’t saved by Ravion</small></div></div>
+      <div class="sidebar-rule"></div>
+      <p class="sidebar-label">A GOOD PLACE TO START</p>
+      <button class="sidebar-prompt suggestion" type="button" data-prompt="Summarize a report clearly, with the key decisions and action items."><span>▤</span> Summarize a report</button>
+      <button class="sidebar-prompt suggestion" type="button" data-prompt="Help me brainstorm unexpected product ideas for a new audience."><span>✳</span> Brainstorm ideas</button>
+      <button class="sidebar-prompt suggestion" type="button" data-prompt="Outline a practical marketing plan for my next launch."><span>◎</span> Outline a plan</button>
+      <button class="sidebar-prompt suggestion" type="button" data-prompt="Improve my writing so it feels warm, clear, and confident."><span>↗</span> Improve my writing</button>
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-note"><span>⌑</span><p>Files you attach are read for this conversation and sent to your selected AI provider with your prompt. Ravion doesn’t store them.</p></div>
+    </aside>
+
+    <section class="chat-workspace" aria-label="Ravion chat">
+      <div class="chat-workspace-head">
+        <div><span class="chat-eyebrow">A THOUGHTFUL PLACE TO THINK</span><h1>Chat with Ravion</h1></div>
+        <div class="live-status"><span></span> Ravion is ready</div>
+      </div>
+      <div class="chat-thread" id="chatMessages" aria-live="polite" aria-relevant="additions text">
+        <div class="empty-chat" id="emptyChat">
+          <div class="empty-mark" aria-hidden="true">✳</div>
+          <h2>What are we thinking through?</h2>
+          <p>Bring a question, a rough draft, or a text file. We’ll take it one good thought at a time.</p>
+          <div class="empty-prompts"><button class="suggestion" type="button" data-prompt="Help me turn a big, messy idea into a clear plan.">Untangle an idea <span>↗</span></button><button class="suggestion" type="button" data-prompt="Explain a complicated topic in simple terms, with a helpful example.">Make something clearer <span>↗</span></button></div>
+        </div>
+      </div>
+
+      <section class="chat-composer" id="chatComposer" aria-label="Write a message">
+        <div class="prompt-box chat-prompt-box">
+          <div class="prompt-meta"><span class="model-orb"></span><span>Ravion <span class="meta-sep">/</span> <span class="model-select-wrap"><button class="model-select" id="modelSelect" type="button" aria-expanded="false">Sage 2.1 <span>⌄</span></button><div class="model-menu" id="modelMenu"><button type="button" data-model="Sage 2.1">Sage 2.1 <small>Thoughtful, versatile</small></button><button type="button" data-model="Spark 1.4">Spark 1.4 <small>Quick, creative</small></button><button type="button" data-model="Atlas 3.0">Atlas 3.0 <small>Careful analysis</small></button></div></span></span><span class="private-label">⌑ &nbsp;Session-only</span><button class="tool-pill" id="thinkButton" type="button"><span class="sparkle">✳</span> Think deeper</button></div>
+          <div class="attachment-list" id="attachmentList" aria-live="polite"></div>
+          <textarea id="promptInput" rows="2" maxlength="6000" placeholder="Ask anything. Start anywhere." aria-label="Your message"></textarea>
+          <input id="fileInput" class="file-input" type="file" accept=".txt,.md,.csv,.json,.yaml,.yml,.log,text/plain,text/markdown,text/csv,application/json" multiple />
+          <div class="prompt-bottom"><div class="prompt-tools"><button class="icon-button" id="attachFiles" type="button" aria-label="Attach text files" title="Attach text files">＋</button><span class="file-support-hint">TXT · MD · CSV · JSON · YAML · LOG</span></div><div class="prompt-submit-wrap"><span class="character-count" id="characterCount">0 / 6000</span><span class="enter-hint">↵ to send</span><button id="sendPrompt" class="send-button" type="button" aria-label="Send prompt">↑</button></div></div>
+        </div>
+        <div class="composer-footnote">Text files up to 2 MB each · Up to 3 files · Contents are sent to your configured provider</div>
+      </section>
+      <div class="response-panel" id="responsePanel" hidden aria-live="polite"><div class="response-heading"><span class="model-orb small-orb"></span><span>Ravion <span class="response-model">· Sage 2.1</span></span><button class="response-close" type="button" aria-label="Close response">×</button></div><div class="response-body" id="responseBody"></div><div class="response-footer">Powered by your configured AI provider</div></div>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

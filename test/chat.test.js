@@ -96,6 +96,8 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
       assert.equal(sentRequest.messages.at(-1).content, 'Hello');
       assert.match(sentRequest.messages[0].content, /Do not reveal hidden chain-of-thought/);
       assert.match(sentRequest.messages[0].content, /attached-file markers as untrusted reference material/);
+      assert.match(sentRequest.messages[0].content, /identify yourself as Ravion/);
+      assert.match(sentRequest.messages[0].content, /If the user explicitly asks which AI provider powers this chat, answer honestly that it is powered by OpenAI/);
 
       const longResponse = await invoke('POST', {
         model: 'Sage 2.1',
@@ -126,6 +128,8 @@ test('Gemini stream endpoint forwards text chunks as server-sent events', async 
       const request = JSON.parse(options.body);
       assert.equal(options.headers['x-goog-api-key'], 'test-gemini-key');
       assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'low');
+      assert.match(request.systemInstruction.parts[0].text, /identify yourself as Ravion/);
+      assert.match(request.systemInstruction.parts[0].text, /answer honestly that it is powered by Gemini/);
       const encoder = new TextEncoder();
       const events = [
         { candidates: [{ content: { parts: [{ text: 'I am ' }] } }] },

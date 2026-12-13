@@ -658,27 +658,32 @@
 <script>
 "use strict";
 /* ============================================================
-   RAVION — pseudo-3D browser racing game
-   - Segment-based road with curves & hills (OutRun style)
+   RAVION — 3D browser racing game
+   - Real-time WebGL 2 renderer, no libraries
+   - True perspective camera, 3D meshes, per-vertex lighting & fog
    - Traffic cars, nitro boost, near-miss scoring
-   - Canvas 2D rendering, Web Audio engine sound
+   - Web Audio engine sound
    ============================================================ */
 
 // ---------- Canvas ----------
 const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
+// NOTE: no 2D context is created — binding "webgl2" on a canvas is exclusive,
+// so grabbing a 2D context first would make WebGL unavailable.
 let W = canvas.width, H = canvas.height;
 
 function fitCanvas() {
   const rect = canvas.getBoundingClientRect();
   const cssW = rect.width || 960, cssH = rect.height || 540;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // Phones get a capped DPR: 3D at native 3x is wasteful and hot.
+  const cap = cssW < 700 ? 2 : 2.5;
+  const dpr = Math.min(window.devicePixelRatio || 1, cap);
   const scale = Math.min(dpr, 1920 / Math.max(1, cssW));
   W = Math.max(320, Math.round(cssW * scale));
   H = Math.max(180, Math.round(cssH * scale));
   canvas.width = W;
   canvas.height = H;
   layoutForAspect();
+  if (glOK) fitGLViewport();
 }
 
 // Portrait screens get a taller canvas but the projection must not stretch the
@@ -734,8 +739,8 @@ const CAR_HALF_W   = CAR_SCALE - 0.05;
 // as "the other car went invisible and hit me".
 const CAR_NEAR_CUT = PLAYER_Z * 0.55;
 const REAR_CULL    = SEG_LEN * 22;      // recycle cars further behind than this
-const AHEAD_MIN    = SEG_LEN * 85;      // respawn no closer than this ahead
-const AHEAD_SPAN   = SEG_LEN * 160;      // ...up to this much further
+const AHEAD_MIN    = SEG_LEN * 22;      // respawn no closer than this ahead
+const AHEAD_SPAN   = SEG_LEN * 95;      // ...up to this much further
 const LANE_STEP    = 2 / LANES;              // 3 lanes -> ±0.667
 
 // ============================================================
@@ -858,9 +863,1415 @@ function applyTheme(key) {
   for (const seg of segments) {
     seg.color = Math.floor(seg.index / RUMBLE) % 2 ? COLORS.dark : COLORS.light;
   }
-  // rebuilt so roadside decoration picks up the new palette
-  if (segments.length) buildSprites();
+  // 3D geometry carries vertex colours, so the whole world is rebuilt for the
+  // new palette. Cheap enough to do on a settings tap.
+  if (typeof glOK !== "undefined" && glOK && typeof buildAllAssets === "function") {
+    buildSprites();
+    buildAllAssets();
+  } else if (segments.length) {
+    buildSprites();
+  }
   if (typeof settings !== "undefined") PAL.theme = key;
+}
+
+// ============================================================
+//  3D ENGINE — WebGL 2, hand-written, no libraries.
+//  Real perspective camera, real 3D meshes, real lighting.
+// ============================================================
+
+// ---------- Matrix math (column-major, like GL) ----------
+const M4 = {
+  ident() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
+  mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+      o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+    return o;
+  },
+  perspective(fovy, aspect, near, far) {
+    const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    const m = new Float32Array(16);
+    m[0] = f / aspect; m[5] = f;
+    m[10] = (far + near) * nf; m[11] = -1;
+    m[14] = 2 * far * near * nf;
+    return m;
+  },
+  lookAt(eye, target, up) {
+    const z = norm(sub(eye, target));
+    const x = norm(cross(up, z));
+    const y = cross(z, x);
+    const m = new Float32Array(16);
+    m[0] = x[0]; m[1] = y[0]; m[2] = z[0];
+    m[4] = x[1]; m[5] = y[1]; m[6] = z[1];
+    m[8] = x[2]; m[9] = y[2]; m[10] = z[2];
+    m[12] = -dot(x, eye); m[13] = -dot(y, eye); m[14] = -dot(z, eye); m[15] = 1;
+    return m;
+  },
+  translate(x, y, z) { const m = M4.ident(); m[12] = x; m[13] = y; m[14] = z; return m; },
+  scale(x, y, z) { const m = M4.ident(); m[0] = x; m[5] = y; m[10] = z; return m; },
+  rotY(a) {
+    const m = M4.ident(), c = Math.cos(a), s = Math.sin(a);
+    m[0] = c; m[2] = -s; m[8] = s; m[10] = c; return m;
+  },
+  rotX(a) {
+    const m = M4.ident(), c = Math.cos(a), s = Math.sin(a);
+    m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m;
+  },
+  rotZ(a) {
+    const m = M4.ident(), c = Math.cos(a), s = Math.sin(a);
+    m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m;
+  },
+  xform(m, v) {
+    return [
+      m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12],
+      m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13],
+      m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14],
+    ];
+  },
+  normalMat(m) {
+    // upper 3x3 inverse-transpose, flattened column-major
+    const a = m[0], b = m[1], c = m[2];
+    const d = m[4], e = m[5], f = m[6];
+    const g = m[8], h = m[9], i = m[10];
+    const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+    const det = a * A + b * B + c * C || 1;
+    const id = 1 / det;
+    return new Float32Array([
+      A * id, B * id, C * id,
+      -(b * i - c * h) * id, (a * i - c * g) * id, -(a * h - b * g) * id,
+      (b * f - c * e) * id, -(a * f - c * d) * id, (a * e - b * d) * id,
+    ]);
+  },
+};
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const lerp = (a, b, t) => a + (b - a) * t;
+const lerp3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+// hex "#rrggbb" -> [r,g,b] 0..1, optional brightness multiplier
+function hex3(h, mul) {
+  const n = parseInt(h.slice(1), 16);
+  const m = mul === undefined ? 1 : mul;
+  return [((n >> 16) & 255) / 255 * m, ((n >> 8) & 255) / 255 * m, (n & 255) / 255 * m];
+}
+
+// ---------- Shaders ----------
+const VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
+layout(location=2) in vec3 aCol;
+
+uniform mat4 uProj, uView, uModel;
+uniform mat3 uNrmMat;
+
+out vec3 vWorld;
+out vec3 vNrm;
+out vec3 vCol;
+
+void main() {
+  vec4 w = uModel * vec4(aPos, 1.0);
+  vWorld = w.xyz;
+  vNrm = normalize(uNrmMat * aNrm);
+  vCol = aCol;
+  gl_Position = uProj * uView * w;
+}`;
+
+const FS = `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec3 vNrm;
+in vec3 vCol;
+out vec4 outColor;
+
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;     // direction TO the sun
+uniform vec3 uSunCol;
+uniform vec3 uAmbTop;
+uniform vec3 uAmbBot;
+uniform vec3 uFogCol;
+uniform float uFogDensity;
+uniform float uEmissive;  // 0 = shaded, 1 = full bright (lights, signs)
+uniform float uSpecular;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyBot;
+uniform float uEnv;       // 0..1 how much to fake sky reflection
+uniform vec3 uHeadPos;    // headlight origin
+uniform vec3 uHeadDir;    // headlight forward
+uniform float uHeadI;     // headlight intensity
+uniform float uHero;      // extra fill for the player car
+
+void main() {
+  vec3 N = normalize(vNrm);
+  vec3 V = normalize(uCamPos - vWorld);
+
+  // hemisphere ambient: ground bounce from below, sky from above
+  float hemi = N.y * 0.5 + 0.5;
+  vec3 amb = mix(uAmbBot, uAmbTop, hemi);
+
+  // key light with a soft wrap so shaded sides never go flat black
+  float ndl = dot(N, uSunDir);
+  float wrapped = clamp((ndl + 0.35) / 1.35, 0.0, 1.0);
+  vec3 diffuse = uSunCol * wrapped;
+
+  // fake environment reflection for car paint (sky gradient by normal)
+  vec3 envc = mix(uSkyBot, uSkyTop, clamp(N.y * 1.6 + 0.4, 0.0, 1.0));
+  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
+
+  vec3 base = vCol;
+  vec3 col = base * (amb + diffuse);
+  col += envc * uEnv * (0.35 + 0.65 * fres);
+
+  // specular highlight
+  vec3 H = normalize(uSunDir + V);
+  float spec = pow(max(dot(N, H), 0.0), 48.0) * uSpecular;
+  col += uSunCol * spec;
+
+  col = mix(col, base, uEmissive);
+
+  // hero fill: a gentle lamp on the player car so it never reads as a black
+  // blob at night (it is backlit by the default sun direction)
+  col += base * uHero;
+
+  // headlights: a soft cone from the car, faded with distance and spread
+  if (uHeadI > 0.001) {
+    vec3 toFrag = vWorld - uHeadPos;
+    float fwd = dot(toFrag, uHeadDir);
+    if (fwd > 0.0) {
+      float dist = length(toFrag);
+      float lateral = length(toFrag - uHeadDir * fwd) / max(fwd, 1.0);
+      float cone = 1.0 - smoothstep(0.35, 0.95, lateral);
+      float fall = 1.0 - smoothstep(0.0, 2600.0, dist);
+      float pool = cone * fall;
+      // extra spill right in front of the bumper
+      pool += (1.0 - smoothstep(0.0, 420.0, dist)) * 0.5;
+      col += vec3(1.0, 0.96, 0.86) * pool * uHeadI;
+    }
+  }
+
+  // distance fog matched to the theme sky colour
+  float d = length(uCamPos - vWorld);
+  float fog = 1.0 - exp(-d * d * uFogDensity);
+  col = mix(col, uFogCol, clamp(fog, 0.0, 1.0));
+
+  outColor = vec4(col, 1.0);
+}`;
+
+// Sky is a full-screen quad drawn first with fog disabled.
+const SKY_VS = `#version 300 es
+out vec2 vUV;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUV = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.999, 1.0);
+}`;
+
+const SKY_FS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 outColor;
+
+uniform vec3 uSkyTop;
+uniform vec3 uSkyBot;
+uniform vec3 uHorizon;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform float uSunSize;
+uniform float uSunGlow;
+uniform float uStars;
+uniform vec2 uRes;
+uniform float uTime;
+uniform float uMoon;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+void main() {
+  // vertical gradient, horizon squeezed toward the middle of the screen
+  float t = clamp((vUV.y - 0.42) / 0.58, 0.0, 1.0);
+  vec3 col = mix(uHorizon, uSkyTop, pow(t, 0.8));
+  col = mix(uSkyBot, col, smoothstep(0.0, 0.55, vUV.y));
+
+  // stars, only above the horizon, brightness from the theme
+  if (uStars > 0.001 && vUV.y > 0.46) {
+    vec2 g = floor(vUV * uRes / 3.5);
+    float s = hash(g);
+    float twinkle = 0.55 + 0.45 * sin(uTime * 2.2 + s * 40.0);
+    if (s > 0.9965) col += vec3(1.0) * uStars * twinkle * smoothstep(0.46, 0.62, vUV.y);
+  }
+
+  // sun / moon disc with soft glow
+  vec2 dir = normalize(vec3(uSunDir.x, uSunDir.y + 0.001, 0.0).xy);
+  float d = length(vUV - vec2(0.5, 0.62));
+  float disc = smoothstep(uSunSize, uSunSize * 0.88, d);
+  float glow = exp(-d * 9.0) * uSunGlow;
+  col += uSunCol * glow;
+  // core reads as an actual sun: near-white centre, tinted rim
+  vec3 core = mix(uSunCol * 1.25, vec3(1.0), 0.55);
+  col = mix(col, uSunCol, disc * 0.55);
+  col = mix(col, core, smoothstep(uSunSize * 0.85, uSunSize * 0.4, d));
+
+  // moon craters
+  if (uMoon > 0.5 && disc > 0.5) {
+    float cr = hash(floor(vUV * uRes / 6.0));
+    col *= 0.92 + 0.16 * cr;
+  }
+
+  outColor = vec4(col, 1.0);
+}`;
+
+let gl = null, glOK = false;
+let progMain = null, progSky = null, skyVAO = null;
+let locMain = {}, locSky = {};
+
+function initGL(canvas) {
+  gl = canvas.getContext("webgl2", {
+    antialias: true, alpha: false, depth: true,
+    powerPreference: "high-performance", preserveDrawingBuffer: false,
+  });
+  if (!gl) return false;
+
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error("shader:", gl.getShaderInfoLog(s), src.slice(0, 200));
+      return null;
+    }
+    return s;
+  };
+  const link = (vs, fs) => {
+    const v = compile(gl.VERTEX_SHADER, vs), f = compile(gl.FRAGMENT_SHADER, fs);
+    if (!v || !f) return null;
+    const p = gl.createProgram();
+    gl.attachShader(p, v); gl.attachShader(p, f); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.error("link:", gl.getProgramInfoLog(p));
+      return null;
+    }
+    // settle attribute locations explicitly
+    gl.bindAttribLocation(p, 0, "aPos");
+    gl.bindAttribLocation(p, 1, "aNrm");
+    gl.bindAttribLocation(p, 2, "aCol");
+    gl.linkProgram(p);
+    return p;
+  };
+
+  progMain = link(VS, FS);
+  progSky = link(SKY_VS, SKY_FS);
+  if (!progMain || !progSky) { glOK = false; return false; }
+
+  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero"])
+    locMain[n] = gl.getUniformLocation(progMain, n);
+  for (const n of ["uSkyTop","uSkyBot","uHorizon","uSunDir","uSunCol","uSunSize","uSunGlow","uStars","uRes","uTime","uMoon"])
+    locSky[n] = gl.getUniformLocation(progSky, n);
+
+  skyVAO = gl.createVertexArray();
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+  glOK = true;
+  return true;
+}
+
+// ---------- Mesh building ----------
+// A mesh is a flat Float32Array of interleaved [px,py,pz, nx,ny,nz, r,g,b].
+// Builders below append into a shared array then upload once.
+
+function makeBuf(arr) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+  const stride = 9 * 4;
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 24);
+  gl.bindVertexArray(null);
+  return { vao, count: arr.length / 9 };
+}
+
+// push a triangle with a shared face normal
+function tri(out, a, b, c, col, nrm) {
+  const n = nrm || norm(cross(sub(b, a), sub(c, a)));
+  out.push(a[0],a[1],a[2], n[0],n[1],n[2], col[0],col[1],col[2]);
+  out.push(b[0],b[1],b[2], n[0],n[1],n[2], col[0],col[1],col[2]);
+  out.push(c[0],c[1],c[2], n[0],n[1],n[2], col[0],col[1],col[2]);
+}
+function quad(out, a, b, c, d, col, nrm) {
+  const n = nrm || norm(cross(sub(b, a), sub(c, a)));
+  tri(out, a, b, c, col, n);
+  tri(out, a, c, d, col, n);
+}
+
+// Axis-aligned box centred on origin footprint, sitting on y=0
+function boxMesh(out, w, h, d, col, top) {
+  const x = w / 2, z = d / 2;
+  const p = [
+    [-x,0,-z],[x,0,-z],[x,0,z],[-x,0,z],     // bottom (y=0)
+    [-x,h,-z],[x,h,-z],[x,h,z],[-x,h,z],     // top
+  ];
+  quad(out, p[4],p[5],p[6],p[7], top || col);                 // top
+  quad(out, p[0],p[1],p[2],p[3], col, [0,-1,0]);             // bottom
+  quad(out, p[0],p[1],p[5],p[4], col, [0,0,-1]);             // -z
+  quad(out, p[3],p[2],p[6],p[7], col, [0,0,1]);              // +z
+  quad(out, p[0],p[3],p[7],p[4], col, [-1,0,0]);             // -x
+  quad(out, p[1],p[2],p[6],p[5], col, [1,0,0]);              // +x
+}
+
+// Tapered box: different half-width at bottom (w0) and top (w1)
+function taperBox(out, w0, w1, h, d, col, top) {
+  const z = d / 2, x0 = w0 / 2, x1 = w1 / 2;
+  const b = [[-x0,0,-z],[x0,0,-z],[x0,0,z],[-x0,0,z]];
+  const t = [[-x1,h,-z],[x1,h,-z],[x1,h,z],[-x1,h,z]];
+  quad(out, t[0],t[1],t[2],t[3], top || col);
+  quad(out, b[0],b[1],b[2],b[3], col, [0,-1,0]);
+  quad(out, b[0],b[1],t[1],t[0], col);
+  quad(out, b[3],b[2],t[2],t[3], col);
+  quad(out, b[0],b[3],t[3],t[0], col);
+  quad(out, b[1],b[2],t[2],t[1], col);
+}
+
+// Cylinder along Y, base at y=0
+function cylMesh(out, r0, r1, h, seg, col, cap) {
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const b0 = [c0*r0, 0, s0*r0], b1 = [c1*r0, 0, s1*r0];
+    const t0 = [c0*r1, h, s0*r1], t1 = [c1*r1, h, s1*r1];
+    // outward normals, averaged for smooth shading of foliage
+    const n0 = norm([c0, 0.22, s0]), n1 = norm([c1, 0.22, s1]);
+    tri(out, b0, b1, t1, col, n0); tri(out, b0, t1, t0, col, n0);
+    void n1;
+    if (cap) tri(out, [0,h,0], t0, t1, col, [0,1,0]);
+  }
+}
+
+function coneMesh(out, r, h, seg, col) {
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+    const p0 = [Math.cos(a0)*r, 0, Math.sin(a0)*r];
+    const p1 = [Math.cos(a1)*r, 0, Math.sin(a1)*r];
+    const apex = [0, h, 0];
+    const n = norm([Math.cos((a0+a1)/2), r / Math.max(h, 0.001) * 0.5, Math.sin((a0+a1)/2)]);
+    tri(out, p0, p1, apex, col, n);
+  }
+}
+
+// ---------- Lighting derived from the active theme ----------
+const LIGHT = {
+  sunDir: [0.4, 0.75, 0.3],
+  sunCol: [1, 1, 1],
+  ambTop: [0.55, 0.6, 0.7],
+  ambBot: [0.25, 0.24, 0.22],
+  fog: [0.7, 0.8, 0.9],
+  fogDensity: 2.2e-9,
+  skyTop: [0.3, 0.5, 0.8],
+  skyBot: [0.7, 0.8, 0.95],
+  horizon: [0.8, 0.85, 0.95],
+  sunSize: 0.055,
+  sunGlow: 1.0,
+  stars: 0,
+  moon: 0,
+};
+
+function updateLighting() {
+  const t = PAL;
+  const night = t.stars > 0.5;
+  const dusk = t === THEMES.sunset;
+  const overcast = !!t.rain;
+
+  LIGHT.fog       = hex3(t.fog);
+  LIGHT.fogDensity = overcast ? 7.0e-9 : 2.2e-9;
+  LIGHT.skyTop    = hex3(t.skyTop);
+  LIGHT.skyBot    = hex3(t.skyMid);
+  LIGHT.horizon   = hex3(t.skyBot);
+
+  if (night) {
+    LIGHT.sunDir = norm([-0.35, 0.55, 0.4]);
+    LIGHT.sunCol = [0.30, 0.36, 0.52];
+    LIGHT.ambTop = [0.26, 0.31, 0.46];
+    LIGHT.ambBot = [0.12, 0.13, 0.18];
+    LIGHT.sunSize = 0.030; LIGHT.sunGlow = 0.10; LIGHT.stars = 1; LIGHT.moon = 1;
+  } else if (dusk) {
+    LIGHT.sunDir = norm([-0.15, 0.16, 0.98]);
+    LIGHT.sunCol = [0.95, 0.55, 0.32];
+    LIGHT.ambTop = [0.26, 0.21, 0.30];
+    LIGHT.ambBot = [0.14, 0.10, 0.11];
+    LIGHT.sunSize = 0.048; LIGHT.sunGlow = 0.55; LIGHT.stars = 0; LIGHT.moon = 0;
+  } else if (overcast) {
+    LIGHT.sunDir = norm([0.25, 0.85, 0.2]);
+    LIGHT.sunCol = [0.46, 0.50, 0.56];
+    LIGHT.ambTop = [0.30, 0.34, 0.40];
+    LIGHT.ambBot = [0.16, 0.18, 0.20];
+    LIGHT.sunSize = 0.0; LIGHT.sunGlow = 0.20; LIGHT.stars = 0; LIGHT.moon = 0;
+  } else {
+    LIGHT.sunDir = norm([0.42, 0.72, 0.28]);
+    LIGHT.sunCol = [0.86, 0.82, 0.72];
+    LIGHT.ambTop = [0.30, 0.36, 0.44];
+    LIGHT.ambBot = [0.15, 0.16, 0.15];
+    LIGHT.sunSize = 0.032; LIGHT.sunGlow = 0.20; LIGHT.stars = 0; LIGHT.moon = 0;
+  }
+
+  // snow brightens the ground bounce
+  if (t === THEMES.snow) {
+    LIGHT.ambBot = [0.38, 0.42, 0.48];
+    LIGHT.ambTop = [0.34, 0.39, 0.46];
+    LIGHT.sunCol = [0.72, 0.74, 0.78];
+  }
+}
+
+// ============================================================
+//  3D SCENERY — every object is real geometry, built once at
+//  startup from the active theme's palette.
+// ============================================================
+
+// A tree: tapered trunk + stacked cones. Returns a mesh.
+function buildTreeMesh(seed, scale) {
+  const out = [];
+  const trunkH = 26 * scale, trunkR = 2.6 * scale;
+  const trunkCol = hex3(PAL.treeTrunk);
+  cylMesh(out, trunkR * 1.25, trunkR, trunkH, 7, trunkCol, false);
+
+  const leaf = hex3(PAL.treeLeaf[0]);
+  const leaf2 = hex3(PAL.treeLeaf[1]);
+  let y = trunkH * 0.55;
+  let r = 26 * scale, h = 34 * scale;
+  for (let i = 0; i < 3; i++) {
+    const col = i % 2 ? leaf2 : leaf;
+    const layer = [];
+    coneMesh(layer, r, h, 9, col);
+    // offset this cone up the trunk
+    for (let k = 0; k < layer.length; k += 9) layer[k + 1] += y;
+    out.push(...layer);
+    y += h * 0.52;
+    r *= 0.72; h *= 0.82;
+  }
+  return out;
+}
+
+// Low-poly conifer used for the distant treeline (cheap, many instances)
+function buildFarTreeMesh(scale) {
+  const out = [];
+  const leaf = hex3(PAL.treeLeaf[1]);
+  const trunk = hex3(PAL.treeTrunk);
+  cylMesh(out, 1.6 * scale, 1.2 * scale, 10 * scale, 5, trunk, false);
+  let y = 6 * scale, r = 13 * scale, h = 26 * scale;
+  for (let i = 0; i < 2; i++) {
+    const layer = [];
+    coneMesh(layer, r, h, 6, leaf);
+    for (let k = 0; k < layer.length; k += 9) layer[k + 1] += y;
+    out.push(...layer);
+    y += h * 0.5; r *= 0.74; h *= 0.85;
+  }
+  return out;
+}
+
+function buildBushMesh(seed) {
+  const out = [];
+  const leaf = hex3(PAL.treeLeaf[0], 0.9);
+  const leaf2 = hex3(PAL.treeLeaf[1], 0.85);
+  const blobs = 3 + Math.floor(seed * 3);
+  for (let i = 0; i < blobs; i++) {
+    const a = (i / blobs) * Math.PI * 2 + seed * 6;
+    const r = 5 + (i % 3) * 2.2;
+    const cx = Math.cos(a) * r * 0.85, cz = Math.sin(a) * r * 0.85;
+    const bh = 7 + (i % 2) * 3;
+    const layer = [];
+    cylMesh(layer, r, r * 0.35, bh, 7, i % 2 ? leaf2 : leaf, true);
+    for (let k = 0; k < layer.length; k += 9) { layer[k] += cx; layer[k + 2] += cz; }
+    out.push(...layer);
+  }
+  return out;
+}
+
+function buildBoulderMesh(seed) {
+  const out = [];
+  const col = hex3(PAL.mountainNear, 1.05);
+  const seg = 7, rings = 4;
+  const rnd = [];
+  for (let i = 0; i < (seg + 1) * (rings + 1); i++) rnd.push(0.82 + Math.abs(Math.sin(i * 12.9898 + seed * 78.233)) * 0.34);
+  const pt = (i, j) => {
+    const a = (i / seg) * Math.PI * 2;
+    const v = j / rings;
+    const r = Math.sin(v * Math.PI) * (6 + seed * 3) * rnd[i * (rings + 1) + j];
+    return [Math.cos(a) * r, v * 9 * rnd[i * (rings + 1) + j], Math.sin(a) * r];
+  };
+  for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
+    const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
+    tri(out, a, b, c, col); tri(out, a, c, d, col);
+  }
+  return out;
+}
+
+function buildSignMesh() {
+  const out = [];
+  const post = hex3("#b9c0c8");
+  const face = hex3("#2b6fd6");
+  const trim = hex3("#eef3f8");
+  // two posts
+  for (const dx of [-11, 11]) {
+    const layer = [];
+    boxMesh(layer, 3, 62, 3, post);
+    for (let k = 0; k < layer.length; k += 9) layer[k] += dx;
+    out.push(...layer);
+  }
+  // board
+  const board = [];
+  boxMesh(board, 40, 22, 3, face);
+  for (let k = 0; k < board.length; k += 9) { board[k + 1] += 50; board[k + 2] -= 2; }
+  out.push(...board);
+  // white bars on the face
+  for (const [oy, w] of [[4, 15], [10, 9]]) {
+    const bar = [];
+    boxMesh(bar, w, 4, 1.2, trim);
+    for (let k = 0; k < bar.length; k += 9) { bar[k + 1] += 55 + oy; bar[k + 2] -= 3.6; }
+    out.push(...bar);
+  }
+  return out;
+}
+
+function buildPostMesh() {
+  const out = [];
+  const white = hex3("#eef2f6"), red = hex3("#d8343f");
+  boxMesh(out, 3.4, 34, 3.4, white, white);
+  const band = [];
+  boxMesh(band, 3.9, 7, 3.9, red);
+  for (let k = 0; k < band.length; k += 9) band[k + 1] += 20;
+  out.push(...band);
+  return out;
+}
+
+// ---------- Car builder ----------
+// Cars face -Z (down the road, away from the chase camera).
+function buildCarMesh(body, paint, glowLights) {
+  const out = [];
+  const P = hex3(paint);
+  const dark = hex3(paint, 0.52);
+  const glass = [0.10, 0.14, 0.20];
+  const tyre = hex3("#15171c");
+  const rim = hex3("#9aa4b2");
+  const tailCol = glowLights ? hex3("#ff5a4e", 1.5) : hex3("#c4392f");
+  const headCol = glowLights ? hex3("#fff4d4", 1.35) : hex3("#dfe6ef");
+
+  // Authoring units are arbitrary; SC.car scales the whole car to world size.
+  const W = 10;                    // half-seen width unit
+  const shapes = {
+    coupe: { len: 22, bodyH: 4.2, cabinH: 3.2, cabinLen: 10, cabinOff: 0.5, nose: 0.82 },
+    hatch: { len: 20, bodyH: 4.8, cabinH: 4.2, cabinLen: 9,  cabinOff: -1.2, nose: 0.86 },
+    van:   { len: 23, bodyH: 5.4, cabinH: 5.8, cabinLen: 14, cabinOff: 0,   nose: 0.90 },
+    truck: { len: 25, bodyH: 3.6, cabinH: 5.2, cabinLen: 7,  cabinOff: 6.5, nose: 0.88 },
+  };
+  const s = shapes[body] || shapes.coupe;
+  const hw = W / 2;                // 5
+  const hl = s.len / 2;
+
+  // ---- lower chassis, slightly tapered so the flanks catch light ----
+  taperBox(out, W, W * 0.97, s.bodyH, s.len, P, P);
+
+  // ---- sill / bumper band, inset so it reads as a darker skirt ----
+  const sill = [];
+  taperBox(sill, W * 0.985, W * 0.985, 1.15, s.len * 0.985, dark, dark);
+  for (let k = 0; k < sill.length; k += 9) sill[k + 1] += 0.35;
+  out.push(...sill);
+
+  if (body === "truck") {
+    // cab forward, tall cargo box behind
+    const cab = [];
+    taperBox(cab, W * 0.96, W * 0.92, s.cabinH, s.cabinLen, P, P);
+    for (let k = 0; k < cab.length; k += 9) { cab[k + 1] += s.bodyH; cab[k + 2] += s.cabinOff; }
+    out.push(...cab);
+    const cargo = [];
+    boxMesh(cargo, W * 1.01, s.cabinH * 1.9, s.len - s.cabinLen - 2.5, hex3("#e6ebf2"), hex3("#f2f5f9"));
+    for (let k = 0; k < cargo.length; k += 9) { cargo[k + 1] += s.bodyH; cargo[k + 2] -= 5.5; }
+    out.push(...cargo);
+  } else {
+    // greenhouse: glass set in from the body edges, with a painted roof
+    const cab = [];
+    taperBox(cab, W * 0.88, W * 0.70, s.cabinH, s.cabinLen, glass, glass);
+    for (let k = 0; k < cab.length; k += 9) { cab[k + 1] += s.bodyH; cab[k + 2] += s.cabinOff; }
+    out.push(...cab);
+    const roof = [];
+    boxMesh(roof, W * 0.70, 0.55, s.cabinLen * 0.96, P, P);
+    for (let k = 0; k < roof.length; k += 9) { roof[k + 1] += s.bodyH + s.cabinH - 0.4; roof[k + 2] += s.cabinOff; }
+    out.push(...roof);
+    // B/C pillars to break up the glass band
+    for (const pz of [-s.cabinLen * 0.18, s.cabinLen * 0.34]) {
+      const pil = [];
+      boxMesh(pil, W * 0.90, s.cabinH * 0.94, 0.9, P, P);
+      for (let k = 0; k < pil.length; k += 9) { pil[k + 1] += s.bodyH; pil[k + 2] += pz + s.cabinOff; }
+      out.push(...pil);
+    }
+  }
+
+  // ---- wheels: tucked into the body, axis along X ----
+  // cylMesh builds along +Y from y=0, so rotate 90 deg about Z, then centre.
+  // Wheels: a cylinder built along +Y is rotated -90 deg about Z so its axis
+  // runs along X (the car's width), then translated to each corner. The tyre
+  // is inset so it sits under the body rather than proud of it.
+  const wheelR = 3.0, wheelW = 1.5;
+  // cylMesh emits a cylinder standing on y=0, axis +Y. Rotating +90 deg about Z
+  // maps (x,y,z) -> (-y, x, z): the axis becomes X and the cylinder runs from
+  // x=0 to x=-w. Centre it on the requested x, and lift it by its radius so it
+  // rests on the ground plane.
+  const addWheel = (cx, z) => {
+    const parts = [
+      { arr: [], r0: wheelR, r1: wheelR, w: wheelW, seg: 12, col: tyre },
+      { arr: [], r0: wheelR * 0.55, r1: wheelR * 0.55, w: wheelW * 1.05, seg: 8, col: rim },
+    ];
+    for (const pt of parts) {
+      cylMesh(pt.arr, pt.r0, pt.r1, pt.w, pt.seg, pt.col, true);
+      for (let k = 0; k < pt.arr.length; k += 9) {
+        const px = pt.arr[k], py = pt.arr[k + 1], pz = pt.arr[k + 2];
+        const nx = pt.arr[k + 3], ny = pt.arr[k + 4], nz = pt.arr[k + 5];
+        out.push(
+          -py + cx + pt.w / 2, px + wheelR, pz + z,
+          -ny, nx, nz,
+          pt.arr[k + 6], pt.arr[k + 7], pt.arr[k + 8]
+        );
+      }
+    }
+  };
+  // inset the wheels so they sit under the bodywork
+  const trackHalf = hw - wheelW * 0.5 - 0.15;
+  for (const zz of [-hl * 0.64, hl * 0.62]) {
+    addWheel(-trackHalf, zz);
+    addWheel(trackHalf, zz);
+  }
+
+  // ---- lights ----
+  const rearZ = hl + 0.2;
+  for (const dx of [-hw * 0.62, hw * 0.62]) {
+    const lamp = [];
+    boxMesh(lamp, W * 0.26, 1.15, 0.5, tailCol, tailCol);
+    for (let k = 0; k < lamp.length; k += 9) { lamp[k] += dx; lamp[k + 1] += s.bodyH * 0.62; lamp[k + 2] += rearZ; }
+    out.push(...lamp);
+  }
+  const frontZ = -hl - 0.2;
+  for (const dx of [-hw * 0.64, hw * 0.64]) {
+    const lamp = [];
+    boxMesh(lamp, W * 0.24, 1.0, 0.5, headCol, headCol);
+    for (let k = 0; k < lamp.length; k += 9) { lamp[k] += dx; lamp[k + 1] += s.bodyH * 0.58; lamp[k + 2] += frontZ; }
+    out.push(...lamp);
+  }
+
+  // ---- coupe rear wing ----
+  if (body === "coupe") {
+    const wing = [];
+    boxMesh(wing, W * 0.82, 0.55, 2.2, dark, dark);
+    for (let k = 0; k < wing.length; k += 9) { wing[k + 1] += s.bodyH + 1.7; wing[k + 2] += hl * 0.86; }
+    out.push(...wing);
+    for (const dx of [-hw * 0.6, hw * 0.6]) {
+      const strut = [];
+      boxMesh(strut, 0.5, 1.8, 0.5, dark, dark);
+      for (let k = 0; k < strut.length; k += 9) { strut[k] += dx; strut[k + 1] += s.bodyH; strut[k + 2] += hl * 0.86; }
+      out.push(...strut);
+    }
+  }
+  return out;
+}
+
+// ---------- Player car (hero model with nitro flames) ----------
+function buildPlayerMesh() {
+  return buildCarMesh("coupe", "#e8323f", true);
+}
+
+// ============================================================
+//  WORLD GEOMETRY — the track becomes real 3D road ribbons,
+//  verges, guard rails and a ground plane.
+// ============================================================
+
+// Road dimensions in world units (1 unit ≈ 1 cm)
+const R_HALF   = 225;    // tarmac half-width (~40 units per metre)
+const R_VERGE  = 110;    // grass/gravel shoulder each side
+const R_TERRAIN = 9000;  // wide grassy terrain either side, follows the hills
+
+// Meshes are authored in small local units; these bring them to world scale
+// (1 world unit = 1 cm): a car is ~1.8 m wide, a pine ~11 m tall, a sign ~2.5 m.
+const SC = { car: 14.4, tree: 3.9, bush: 2.4, boulder: 2.8, sign: 1.6, post: 1.7 };
+
+// Objects sit on the terrain, which dips below the tarmac at the verge.
+const VERGE_DROP = 22;
+function groundY(seg, pct, offset) {
+  const base = seg.p1.world.y + (seg.p2.world.y - seg.p1.world.y) * pct;
+  const over = Math.max(0, Math.abs(offset) - 1) / 1;      // how far past the verge
+  return base - Math.min(over, 1) * VERGE_DROP;
+}
+const R_LANE   = R_HALF / 1.5;
+
+let roadChunks = [];     // [{mesh, z0, z1}] streams around the camera
+const CHUNK_SEGS = 40;   // segments per draw chunk
+
+// Build one contiguous run of road segments into a mesh.
+function buildRoadChunk(startIdx, count) {
+  const out = [];
+  const L = segments.length;
+
+  // asphalt colours alternate to give the classic banding
+  for (let n = 0; n < count; n++) {
+    const i = (startIdx + n) % L;
+    const j = (startIdx + n + 1) % L;
+    const s0 = segments[i], s1 = segments[j];
+
+    const dark = Math.floor(i / RUMBLE) % 2 === 1;
+    const road = hex3(dark ? PAL.road.dark : PAL.road.light);
+    const grass = hex3(dark ? PAL.grass.dark : PAL.grass.light);
+    const rum = hex3(dark ? PAL.rumble.dark : PAL.rumble.light);
+
+    const a0 = s0.p1.world, a1 = s0.p2.world;
+    const b0 = s1.p1.world, b1 = s1.p2.world;
+
+    // The curve pushes successive segment centres sideways; convert that into
+    // an actual bending ribbon so the 3D road matches the old physics.
+    // Sample the smoothed centreline at each edge so neighbouring quads share
+    // their vertices: no kinks, no cracks.
+    const cA = [centreXAt(a0.z), a0.y, a0.z];
+    const cB = [centreXAt(a1.z), a1.y, a1.z];
+
+    const up = [0, 1, 0];
+    // tarmac
+    quad(out,
+      [cA[0] - R_HALF, cA[1], a0.z], [cA[0] + R_HALF, cA[1], a0.z],
+      [cB[0] + R_HALF, cB[1], a1.z], [cB[0] - R_HALF, cB[1], a1.z],
+      road, up);
+    // Terrain: one road-hugging strip either side. The verge drops just below
+    // the tarmac for a clean edge, then the ground runs out flat to the
+    // treeline at the same height as the verge — no cross-slope, so no
+    // sawtooth banding as the road climbs and falls.
+    const shoulderL = [cA[0] - R_HALF, cA[1]];
+    const edgeL0 = [cA[0] - R_HALF - R_VERGE, cA[1] - 14];
+    const farL0 = [cA[0] - R_HALF - R_VERGE - R_TERRAIN, cA[1] - 14];
+    const edgeL1 = [cB[0] - R_HALF - R_VERGE, cB[1] - 14];
+    const farL1 = [cB[0] - R_HALF - R_VERGE - R_TERRAIN, cB[1] - 14];
+    quad(out, [edgeL0[0], edgeL0[1], a0.z], [shoulderL[0], shoulderL[1], a0.z],
+      [cB[0] - R_HALF, cB[1], a1.z], [edgeL1[0], edgeL1[1], a1.z], grass, up);
+    quad(out, [farL0[0], farL0[1], a0.z], [edgeL0[0], edgeL0[1], a0.z],
+      [edgeL1[0], edgeL1[1], a1.z], [farL1[0], farL1[1], a1.z], grass, up);
+    // skirt: dives away below the horizon so there is no hard edge in view
+    quad(out, [farL0[0] - R_TERRAIN * 6, farL0[1] - 2600, a0.z], [farL0[0], farL0[1], a0.z],
+      [farL1[0], farL1[1], a1.z], [farL1[0] - R_TERRAIN * 6, farL1[1] - 2600, a1.z], grass, up);
+
+    const shoulderR = [cA[0] + R_HALF, cA[1]];
+    const edgeR0 = [cA[0] + R_HALF + R_VERGE, cA[1] - 14];
+    const farR0 = [cA[0] + R_HALF + R_VERGE + R_TERRAIN, cA[1] - 14];
+    const edgeR1 = [cB[0] + R_HALF + R_VERGE, cB[1] - 14];
+    const farR1 = [cB[0] + R_HALF + R_VERGE + R_TERRAIN, cB[1] - 14];
+    quad(out, [shoulderR[0], shoulderR[1], a0.z], [edgeR0[0], edgeR0[1], a0.z],
+      [edgeR1[0], edgeR1[1], a1.z], [cB[0] + R_HALF, cB[1], a1.z], grass, up);
+    quad(out, [edgeR0[0], edgeR0[1], a0.z], [farR0[0], farR0[1], a0.z],
+      [farR1[0], farR1[1], a1.z], [edgeR1[0], edgeR1[1], a1.z], grass, up);
+    quad(out, [farR0[0], farR0[1], a0.z], [farR0[0] + R_TERRAIN * 6, farR0[1] - 2600, a0.z],
+      [farR1[0] + R_TERRAIN * 6, farR1[1] - 2600, a1.z], [farR1[0], farR1[1], a1.z], grass, up);
+
+    // rumble strips
+    const rw = 46;
+    if (i % RUMBLE === 0) {
+      quad(out,
+        [cA[0] - R_HALF - rw, cA[1] + 0.5, a0.z], [cA[0] - R_HALF, cA[1] + 0.5, a0.z],
+        [cB[0] - R_HALF, cB[1] + 0.5, a1.z], [cB[0] - R_HALF - rw, cB[1] + 0.5, a1.z],
+        rum, up);
+      quad(out,
+        [cA[0] + R_HALF, cA[1] + 0.5, a0.z], [cA[0] + R_HALF + rw, cA[1] + 0.5, a0.z],
+        [cB[0] + R_HALF + rw, cB[1] + 0.5, a1.z], [cB[0] + R_HALF, cB[1] + 0.5, a1.z],
+        rum, up);
+    }
+
+    // dashed centre + lane markings, painted only on light bands
+    if (!dark && PAL.lane) {
+      const laneCol = hex3(PAL.lane);
+      for (const lx of [-R_HALF / 3, R_HALF / 3]) {
+        quad(out,
+          [cA[0] + lx - 14, cA[1] + 0.6, a0.z], [cA[0] + lx + 14, cA[1] + 0.6, a0.z],
+          [cB[0] + lx + 14, cB[1] + 0.6, a1.z], [cB[0] + lx - 14, cB[1] + 0.6, a1.z],
+          laneCol, up);
+      }
+    }
+    void b0; void b1;
+  }
+  return out;
+}
+
+// Segment centre X offset, accumulated from curve like the 2D projector did.
+// Cached because it is needed every rebuild and every frame.
+let segX = null;
+// Lateral offset of each segment's centre, integrated from curvature and then
+// smoothed so the ribbon bends instead of stepping at every joint.
+function rebuildSegCenters() {
+  const n = segments.length;
+  segX = new Float32Array(n);
+  let x = 0;
+  for (let i = 0; i < n; i++) {
+    segX[i] = x;
+    x += segments[i].curve * 26;          // curve -> lateral drift per segment
+  }
+  // Remove the net drift so the loop closes, then run a couple of smoothing
+  // passes. Squared falloff keeps the start/finish straight.
+  const drift = x;
+  for (let i = 0; i < n; i++) segX[i] -= (drift * i) / n;
+
+  const tmp = new Float32Array(n);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < n; i++) {
+      const a = segX[(i - 1 + n) % n], b = segX[i], c = segX[(i + 1) % n];
+      tmp[i] = (a + 2 * b + c) / 4;
+    }
+    segX.set(tmp);
+  }
+}
+// Smooth lateral centre of the road at an arbitrary world z.
+function centreXAt(z) {
+  if (!segX) return 0;
+  const n = segments.length;
+  const f = (((z % trackLength) + trackLength) % trackLength) / SEG_LEN;
+  const i0 = Math.floor(f) % n;
+  const i1 = (i0 + 1) % n;
+  const t = f - Math.floor(f);
+  return segX[i0] + (segX[i1] - segX[i0]) * t;
+}
+
+function segCenter(i) {
+  const s = segments[((i % segments.length) + segments.length) % segments.length];
+  return [segX ? segX[s.index] : 0, s.p1.world.y, s.p1.world.z];
+}
+
+// ---------- Ground plane (large, follows the camera) ----------
+let groundMesh = null;
+function buildGround() {
+  const out = [];
+  const c = hex3(PAL.grass.light, 0.82);
+  const S = 30000;
+  quad(out, [-S, -40, -S], [S, -40, -S], [S, -40, S], [-S, -40, S], c, [0, 1, 0]);
+  groundMesh = makeBuf(out);
+}
+
+// ---------- Distant mountain ridges (backdrop, not fogged) ----------
+function buildRidgeMesh(far) {
+  const out = [];
+  const col = hex3(far ? PAL.mountainFar : PAL.mountainNear);
+  const shade = hex3(far ? PAL.mountainFarShade : PAL.mountainNearShade);
+  const N = 34;
+  const baseY = far ? 240 : 60;
+  const height = far ? 900 : 620;
+  const radius = far ? 24000 : 17000;
+  const rnd = (i) => Math.abs(Math.sin(i * 12.9898 + (far ? 4.1 : 9.7)) * 43758.5453) % 1;
+  for (let i = 0; i < N; i++) {
+    const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
+    const h0 = height * (0.35 + rnd(i) * 0.65);
+    const h1 = height * (0.35 + rnd(i + 1) * 0.65);
+    const p0 = [Math.cos(a0) * radius, baseY, Math.sin(a0) * radius];
+    const p1 = [Math.cos(a1) * radius, baseY, Math.sin(a1) * radius];
+    const t0 = [Math.cos(a0) * radius, baseY + h0, Math.sin(a0) * radius];
+    const t1 = [Math.cos(a1) * radius, baseY + h1, Math.sin(a1) * radius];
+    // face inward, lit side varies to fake depth
+    const lit = rnd(i + 7) > 0.5 ? col : shade;
+    const b0 = [p0[0], -200, p0[2]], b1 = [p1[0], -200, p1[2]];
+    quad(out, b0, b1, t1, t0, lit, norm([-Math.cos((a0+a1)/2), 0.15, -Math.sin((a0+a1)/2)]));
+  }
+  return out;
+}
+
+// ============================================================
+//  RENDERER — builds the draw list and submits it to WebGL.
+// ============================================================
+
+let viewMesh, farTreesMesh, ridgeFarMesh, ridgeNearMesh;
+let playerCarMesh;
+let carMeshCache = new Map();
+let sceneryMesh = { tree: null, bush: null, boulder: null, sign: null, post: null };
+let sceneryFarTrees = null;
+
+const drawList = [];
+
+// ---- asset (re)build, called on boot and whenever the theme changes ----
+function buildAllAssets() {
+  if (!glOK) return;
+  updateLighting();
+
+  // player
+  playerCarMesh = makeBuf(buildPlayerMesh());
+
+  // traffic shapes, one mesh per body type; colour comes from the instance
+  carMeshCache.clear();
+  for (const body of CAR_BODIES) {
+    // build in white so instance tinting produces the right colour
+    const verts = buildCarMesh(body, "#ffffff", false);
+    // recolour every emitted vertex to pure white, keep light colours readable
+    for (let k = 0; k < verts.length; k += 9) { verts[k + 6] = 1; verts[k + 7] = 1; verts[k + 8] = 1; }
+    carMeshCache.set(body, makeBuf(verts));
+  }
+
+  sceneryMesh.tree    = makeBuf(buildTreeMesh(0.5, 1));
+  sceneryMesh.bush    = makeBuf(buildBushMesh(0.5));
+  sceneryMesh.boulder = makeBuf(buildBoulderMesh(0.5));
+  sceneryMesh.sign    = makeBuf(buildSignMesh());
+  sceneryMesh.post    = makeBuf(buildPostMesh());
+  sceneryFarTrees     = makeBuf(buildFarTreeMesh(1));
+
+  ridgeFarMesh  = makeBuf(buildRidgeMesh(true));
+  ridgeNearMesh = makeBuf(buildRidgeMesh(false));
+  rebuildSegCenters();
+  buildRoadChunks();
+}
+
+// A traffic car is built per body type but tinted per instance, so the paint
+// colour is passed as a uniform multiplier.
+function tintCarMesh(body, colorHex) {
+  // Cheap: rebuild the small car mesh with the requested paint. Cached by
+  // body+colour so the 9 traffic colours build at most 36 meshes.
+  const key = body + colorHex;
+  let m = carMeshCache.get(key);
+  if (!m) {
+    m = makeBuf(buildCarMesh(body, colorHex, false));
+    carMeshCache.set(key, m);
+  }
+  return m;
+}
+
+// Road chunks are streamed: only the ones near the camera exist on the GPU.
+const ROAD_CHUNK_LEN = 60;   // segments
+function buildRoadChunks() {
+  roadChunks = [];
+  const L = segments.length;
+  for (let start = 0; start < L; start += ROAD_CHUNK_LEN) {
+    const count = Math.min(ROAD_CHUNK_LEN, L - start);
+    roadChunks.push({
+      start, count,
+      mesh: makeBuf(buildRoadChunk(start, count)),
+      z0: start * SEG_LEN,
+      z1: (start + count) * SEG_LEN,
+    });
+  }
+}
+
+function meshForChunk(c) {
+  return c.mesh;
+}
+
+// ---- camera ----
+const cam = {
+  pos: [0, 300, 0],
+  target: [0, 0, 0],
+  fov: 62 * Math.PI / 180,
+  near: 20,
+  far: 60000,
+};
+
+function playerWorldPos() {
+  const seg = findSegment(position + PLAYER_Z);
+  const pct = ((position + PLAYER_Z) % SEG_LEN) / SEG_LEN;
+  const y = seg.p1.world.y + (seg.p2.world.y - seg.p1.world.y) * pct;
+  const cx = segCenter(seg.index)[0];
+  return [cx + playerX * R_HALF * 0.55, y + 18, position + PLAYER_Z];
+}
+
+function updateCamera(dt) {
+  const car = playerWorldPos();
+  const speedPct = clamp(speed / NITRO_MAX, 0, 1);
+
+  // chase camera: sits behind and above, pulled back and dropped as speed rises
+  // Chase camera distances are in world units (1 unit = 1 cm): sit ~6.5 m
+  // behind and ~2.6 m up, pulling back a touch as speed climbs.
+  const back = 760 + speedPct * 230;
+  const up = 300 - speedPct * 30;
+
+  // follow the road direction so the camera swings through corners
+  const aheadSeg = findSegment(position + PLAYER_Z + 900);
+  const cx = segCenter(aheadSeg.index)[0];
+  const dh = cx - car[0];
+
+  const want = [car[0] - dh * 0.55, car[1] + up, car[2] - back];
+  const k = 1 - Math.exp(-dt * 9);
+  cam.pos[0] = lerp(cam.pos[0], want[0], k);
+  cam.pos[1] = lerp(cam.pos[1], want[1], k);
+  cam.pos[2] = lerp(cam.pos[2], want[2], k);
+
+  const lookAt = [car[0] + dh * 0.8, car[1] + 112, car[2] + 1500];
+  cam.target[0] = lerp(cam.target[0], lookAt[0], k);
+  cam.target[1] = lerp(cam.target[1], lookAt[1], k);
+  cam.target[2] = lerp(cam.target[2], lookAt[2], k);
+
+  // impact / offroad shake
+  const sa = settings.cameraShake ? shake : 0;
+  if (sa > 0.01) {
+    cam.pos[0] += (Math.random() - 0.5) * sa * 9;
+    cam.pos[1] += (Math.random() - 0.5) * sa * 6;
+  }
+}
+
+// ---- main render ----
+function render3D(dt) {
+  if (!glOK) return;
+  const now = performance.now() / 1000;
+
+  fitGLViewport();
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  updateCamera(dt);
+
+  const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight;
+  const proj = M4.perspective(cam.fov, aspect, cam.near, cam.far);
+  const view = M4.lookAt(cam.pos, cam.target, [0, 1, 0]);
+
+  // ---------- sky ----------
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(progSky);
+  gl.bindVertexArray(skyVAO);
+  gl.uniform3fv(locSky.uSkyTop, LIGHT.skyTop);
+  gl.uniform3fv(locSky.uSkyBot, LIGHT.skyBot);
+  gl.uniform3fv(locSky.uHorizon, LIGHT.horizon);
+  gl.uniform3fv(locSky.uSunDir, LIGHT.sunDir);
+  gl.uniform3fv(locSky.uSunCol, LIGHT.sunCol);
+  gl.uniform1f(locSky.uSunSize, LIGHT.sunSize);
+  gl.uniform1f(locSky.uSunGlow, LIGHT.sunGlow);
+  gl.uniform1f(locSky.uStars, LIGHT.stars);
+  gl.uniform2f(locSky.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
+  gl.uniform1f(locSky.uTime, now);
+  gl.uniform1f(locSky.uMoon, LIGHT.moon);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.enable(gl.DEPTH_TEST);
+
+  // ---------- lit world ----------
+  gl.useProgram(progMain);
+  gl.uniformMatrix4fv(locMain.uProj, false, proj);
+  gl.uniformMatrix4fv(locMain.uView, false, view);
+  gl.uniform3fv(locMain.uCamPos, cam.pos);
+  gl.uniform3fv(locMain.uSunDir, LIGHT.sunDir);
+  gl.uniform3fv(locMain.uSunCol, LIGHT.sunCol);
+  gl.uniform3fv(locMain.uAmbTop, LIGHT.ambTop);
+  gl.uniform3fv(locMain.uAmbBot, LIGHT.ambBot);
+  gl.uniform3fv(locMain.uFogCol, LIGHT.fog);
+  gl.uniform1f(locMain.uFogDensity, LIGHT.fogDensity);
+  gl.uniform3fv(locMain.uSkyTop, LIGHT.skyTop);
+  gl.uniform3fv(locMain.uSkyBot, LIGHT.skyBot);
+
+  // headlights come on as the world gets dark
+  const nightI = PAL.stars > 0.5 ? 1.0 : (PAL.theme === "sunset" ? 0.45 : (PAL.theme === "rain" ? 0.5 : 0.15));
+  const ppos = playerWorldPos();
+  gl.uniform3f(locMain.uHeadPos, ppos[0], ppos[1] + 40, ppos[2] - 90);
+  gl.uniform3f(locMain.uHeadDir, 0, -0.13, 1);
+  gl.uniform1f(locMain.uHeadI, nightI);
+
+  drawList.length = 0;
+
+
+  // mountains (emissive-ish: they read as backdrop, not lit objects)
+  setCommon(0, 0, 0.02);
+  drawAt(ridgeFarMesh, M4.translate(cam.pos[0], 0, cam.pos[2]));
+  drawAt(ridgeNearMesh, M4.translate(cam.pos[0], 0, cam.pos[2]));
+
+  // road chunks near the camera. Test the chunk's whole z span, not its start:
+  // testing only z0 culled the ground under the car once a boundary was passed.
+  setCommon(0, 0.10, 0.10);
+  const pz = position + PLAYER_Z;
+  const L = trackLength;
+  for (const c of roadChunks) {
+    let d0 = c.z0 - pz, d1 = c.z1 - pz;
+    if (d0 > L * 0.5) d0 -= L; else if (d0 < -L * 0.5) d0 += L;
+    if (d1 > L * 0.5) d1 -= L; else if (d1 < -L * 0.5) d1 += L;
+    const near = Math.min(d0, d1), far = Math.max(d0, d1);
+    if (near > 20000 || far < -2000) continue;   // no overlap with view range
+    gl.uniformMatrix4fv(locMain.uModel, false, M4.ident());
+    gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(M4.ident()));
+    bindAndDraw(meshForChunk(c));
+  }
+
+  // scenery from the segment sprite list
+  drawScenery3D(pz);
+
+  // traffic
+  drawTraffic3D(pz);
+
+  // player
+  drawPlayer3D(dt);
+
+  // rain / snow overlay
+  drawWeather3D(dt);
+}
+
+function setCommon(emissive, specular, env, hero) {
+  gl.uniform1f(locMain.uEmissive, emissive);
+  gl.uniform1f(locMain.uSpecular, specular);
+  gl.uniform1f(locMain.uEnv, env);
+  gl.uniform1f(locMain.uHero, hero || 0);
+}
+
+function bindAndDraw(mesh) {
+  if (!mesh || !mesh.count) return;
+  gl.bindVertexArray(mesh.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+
+function drawAt(mesh, model, emissive, spec, env) {
+  if (!mesh) return;
+  gl.uniformMatrix4fv(locMain.uModel, false, model);
+  gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
+  if (emissive !== undefined) setCommon(emissive, spec || 0, env || 0);
+  bindAndDraw(mesh);
+}
+
+// Scenery is placed from the same sprite data the 2D game used, but now as
+// real objects standing on the ground at their offset from the road centre.
+function drawScenery3D(pz) {
+  const L = trackLength;
+  setCommon(0, 0.05, 0.0);
+  for (const seg of segments) {
+    if (!seg.sprites.length) continue;
+    let d = seg.p1.world.z - pz;
+    if (d > L * 0.5) d -= L;
+    if (d < -L * 0.5) d += L;
+    if (d < -600 || d > 26000) continue;
+
+    const base = segCenter(seg.index);
+    for (const sp of seg.sprites) {
+      const x = base[0] + sp.offset * R_HALF;
+      const y = base[1] - Math.min(Math.max(0, Math.abs(sp.offset) - 1), 1.6) * VERGE_DROP * 0.6;
+      const z = seg.p1.world.z;
+      let mesh = null, scl = 1;
+      if (sp.type === "tree") { mesh = d > 12000 ? sceneryFarTrees : sceneryMesh.tree; scl = (sp.scale || 1) * SC.tree; }
+      else if (sp.type === "bush") { mesh = sceneryMesh.bush; scl = (sp.scale || 1) * SC.bush; }
+      else if (sp.type === "boulder") { mesh = sceneryMesh.boulder; scl = (sp.scale || 1) * SC.boulder; }
+      else if (sp.type === "sign") { mesh = sceneryMesh.sign; scl = SC.sign; }
+      else { mesh = sceneryMesh.post; scl = SC.post; }
+      if (!mesh) continue;
+
+      const model = M4.mul(
+        M4.translate(x, y, z),
+        M4.mul(M4.rotY((sp.seed || 0) * Math.PI * 2), M4.scale(scl, scl, scl))
+      );
+      gl.uniformMatrix4fv(locMain.uModel, false, model);
+      gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
+      bindAndDraw(mesh);
+    }
+  }
+}
+
+function drawTraffic3D(pz) {
+  const L = trackLength;
+  for (const car of cars) {
+    let d = car.z - pz;
+    if (d > L * 0.5) d -= L;
+    if (d < -L * 0.5) d += L;
+    // Draw right up to the collision point; only cull well behind the camera.
+    if (d < -1500 || d > 30000) continue;
+
+    const seg = findSegment(car.z);
+    const pct = ((car.z % SEG_LEN) + SEG_LEN) % SEG_LEN / SEG_LEN;
+    const y = seg.p1.world.y + (seg.p2.world.y - seg.p1.world.y) * pct;
+    const cx = segCenter(seg.index)[0];
+    const x = cx + car.offset * R_HALF * 0.6;
+
+    const mesh = tintCarMesh(car.body, car.color);
+    const model = M4.mul(
+      M4.translate(x, y - 4, car.z),
+      M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car))
+    );
+    gl.uniformMatrix4fv(locMain.uModel, false, model);
+    gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
+    setCommon(0, 0.55, 0.30);
+    bindAndDraw(mesh);
+  }
+}
+
+function drawPlayer3D(dt) {
+  const p = playerWorldPos();
+  const speedPct = clamp(speed / NITRO_MAX, 0, 1);
+  const steerIn = (keys.left ? -1 : 0) + (keys.right ? 1 : 0);
+  const yaw = steerIn * 0.07 + curveLean(p);
+  const roll = -steerIn * 0.045;
+  const pitch = -speedPct * 0.012 - (keys.up ? 0.01 : 0) + (keys.down ? 0.02 : 0);
+
+  const body = M4.mul(
+    M4.translate(p[0], p[1] - 4, p[2]),
+    M4.mul(M4.rotY(yaw), M4.mul(M4.rotZ(roll), M4.rotX(pitch)))
+  );
+  const model = M4.mul(body, M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car)));
+  gl.uniformMatrix4fv(locMain.uModel, false, model);
+  gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
+  setCommon(0, 0.85, 0.45, 0.42);
+  bindAndDraw(playerCarMesh);
+
+  // nitro flames out of the exhausts
+  if (nitroActive) {
+    setCommon(0.85, 0, 0.0);
+    const flame = M4.mul(
+      M4.translate(p[0], p[1] - 6, p[2] + 52),
+      M4.mul(M4.rotX(-Math.PI / 2), M4.scale(1, 1.1 + Math.random() * 0.5, 1))
+    );
+    gl.uniformMatrix4fv(locMain.uModel, false, flame);
+    gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(flame));
+    bindAndDraw(flameMesh);
+  }
+  void dt;
+}
+
+function curveLean(p) {
+  const seg = findSegment(position + PLAYER_Z);
+  return 0 - seg.curve * 0.02;
+}
+
+let flameMesh = null;
+function buildFlameMesh() {
+  const out = [];
+  const c = hex3("#7fd4ff", 1.5);
+  const c2 = hex3("#d9f4ff", 1.9);
+  coneMesh(out, 7, 34, 7, c);
+  const inner = [];
+  coneMesh(inner, 3.6, 22, 6, c2);
+  out.push(...inner);
+  flameMesh = makeBuf(out);
+}
+
+function fitGLViewport() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.floor(canvas.clientWidth * dpr);
+  const h = Math.floor(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
+  }
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+
+// ============================================================
+//  WEATHER — 3D rain and snow, drawn as camera-facing streaks
+//  in a thin overlay pass after the world.
+// ============================================================
+
+const WX_VS = `#version 300 es
+layout(location=0) in vec3 aPos;   // x,y in clip space, z = depth
+layout(location=1) in vec2 aUV;
+out vec2 vUV;
+void main() {
+  vUV = aUV;
+  gl_Position = vec4(aPos.xy, 0.5, 1.0);
+}`;
+
+const WX_FS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 outColor;
+uniform vec3 uCol;
+uniform float uAlpha;
+uniform float uStreak;   // 1 = rain streak, 0 = snow dot
+void main() {
+  float a = uAlpha;
+  if (uStreak > 0.5) {
+    // narrow vertical core with soft edges
+    a *= smoothstep(0.0, 0.42, vUV.y) * (1.0 - smoothstep(0.58, 1.0, vUV.y));
+  } else {
+    vec2 d = vUV - 0.5;
+    a *= 1.0 - smoothstep(0.22, 0.5, length(d));
+  }
+  outColor = vec4(uCol, a);
+}`;
+
+let wxProg = null, wxVAO = null, wxBuf = null, locWx = {};
+const WX_MAX = 1600;           // quads
+const wxData = new Float32Array(WX_MAX * 6 * 5);   // 6 verts * (x,y,z,u,v)
+let wxN = 0;
+
+function initWeather() {
+  const compile = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error("wx shader:", gl.getShaderInfoLog(s)); return null;
+    }
+    return s;
+  };
+  const v = compile(gl.VERTEX_SHADER, WX_VS), f = compile(gl.FRAGMENT_SHADER, WX_FS);
+  if (!v || !f) return false;
+  wxProg = gl.createProgram();
+  gl.attachShader(wxProg, v); gl.attachShader(wxProg, f);
+  gl.bindAttribLocation(wxProg, 0, "aPos");
+  gl.bindAttribLocation(wxProg, 1, "aUV");
+  gl.linkProgram(wxProg);
+  if (!gl.getProgramParameter(wxProg, gl.LINK_STATUS)) {
+    console.error("wx link:", gl.getProgramInfoLog(wxProg)); return false;
+  }
+  for (const n of ["uCol", "uAlpha", "uStreak"]) locWx[n] = gl.getUniformLocation(wxProg, n);
+
+  wxVAO = gl.createVertexArray();
+  gl.bindVertexArray(wxVAO);
+  wxBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, wxBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, wxData.byteLength, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+  gl.bindVertexArray(null);
+  return true;
+}
+
+// particles in view space, recycled around the camera
+const wxParts = [];
+function seedWeatherParticles() {
+  wxParts.length = 0;
+  for (let i = 0; i < 900; i++) {
+    wxParts.push({
+      x: Math.random() * 2 - 1,       // -1..1 across the screen
+      y: Math.random() * 2 - 1,
+      z: 0.15 + Math.random() * 0.85, // depth: near particles fall faster
+      sp: 0.5 + Math.random() * 0.9,
+    });
+  }
+}
+
+function pushQuad(x, y, w, h, alphaSlot) {
+  if (wxN >= WX_MAX) return;
+  const o = wxN * 30;
+  const x0 = x - w / 2, x1 = x + w / 2, y0 = y - h / 2, y1 = y + h / 2;
+  const verts = [
+    [x0, y0, alphaSlot, 0, 0], [x1, y0, alphaSlot, 1, 0], [x1, y1, alphaSlot, 1, 1],
+    [x0, y0, alphaSlot, 0, 0], [x1, y1, alphaSlot, 1, 1], [x0, y1, alphaSlot, 0, 1],
+  ];
+  for (const v of verts) {
+    wxData[o + (verts.indexOf(v) * 5)] = 0; // replaced below
+  }
+  let k = o;
+  for (const v of verts) { wxData[k++] = v[0]; wxData[k++] = v[1]; wxData[k++] = v[2]; wxData[k++] = v[3]; wxData[k++] = v[4]; }
+  wxN++;
+}
+
+function drawWeather3D(dt) {
+  if (!wxProg) return;
+  if (!PAL.rain && !PAL.snow) return;
+
+  const rain = !!PAL.rain;
+  wxN = 0;
+  const speedPct = clamp(speed / NITRO_MAX, 0, 1);
+  const fall = rain ? 2.6 : 0.42;
+  const drift = rain ? 0.18 : 0.30;
+
+  for (const p of wxParts) {
+    p.y -= fall * p.sp * dt * (1 + speedPct * 1.6);
+    if (rain) p.x -= drift * p.sp * dt;
+    else p.x += Math.sin(performance.now() * 0.0006 + p.z * 20) * 0.05 * dt;
+
+    if (p.y < -1.1) { p.y = 1.1; p.x = Math.random() * 2 - 1; }
+    if (p.x < -1.1) p.x = 1.1;
+    if (p.x > 1.1) p.x = -1.1;
+
+    // rain is a long thin streak, snow is a small soft dot
+    const w = rain ? 0.0045 * p.z : 0.006 * p.z;
+    const h = rain ? 0.055 * p.z * (1 + speedPct) : 0.007 * p.z;
+    pushQuad(p.x, p.y, w, h, p.z);
+  }
+
+  gl.useProgram(wxProg);
+  gl.bindVertexArray(wxVAO);
+  gl.bindBuffer(gl.ARRAY_BUFFER, wxBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, wxData.subarray(0, wxN * 30));
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.disable(gl.DEPTH_TEST);
+  gl.uniform3f(locWx.uCol, rain ? 0.72 : 1.0, rain ? 0.78 : 1.0, rain ? 0.86 : 1.0);
+  gl.uniform1f(locWx.uAlpha, rain ? 0.34 : 0.72);
+  gl.uniform1f(locWx.uStreak, rain ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, wxN * 6);
+  gl.disable(gl.BLEND);
+  gl.enable(gl.DEPTH_TEST);
+  gl.bindVertexArray(null);
 }
 
 // ---------- Utils ----------
@@ -942,22 +2353,31 @@ function buildSprites() {
       segments[i].sprites.push({ offset: side * 1.20, type: "post", seed: 0 });
     }
 
-    if (r < 0.34) {
-      // tree line, slightly randomised setbacks so it isn't mechanical
-      const far = 1.38 + rnd(i, 2) * 1.15;
+    if (r < 0.62) {
+      // Forest spilling away from the road: near trees frame the tarmac, far
+      // ones fill the hillsides. Setbacks are in road-half-width units.
+      const far = 1.35 + Math.pow(rnd(i, 2), 1.7) * 9.0;
       segments[i].sprites.push({
         offset: side * far,
         type: "tree",
         seed: rnd(i, 3),
         scale: 0.78 + rnd(i, 4) * 0.62,
       });
-      // occasional second tree behind to build depth
-      if (rnd(i, 5) < 0.35) {
+      // second and third trees behind build a real forest wall
+      if (rnd(i, 5) < 0.75) {
         segments[i].sprites.push({
-          offset: side * (far + 0.55 + rnd(i, 6) * 0.6),
+          offset: side * (far + 1.1 + rnd(i, 6) * 2.4),
           type: "tree",
           seed: rnd(i, 7),
-          scale: 0.7 + rnd(i, 8) * 0.5,
+          scale: 0.72 + rnd(i, 8) * 0.55,
+        });
+      }
+      if (rnd(i, 16) < 0.5) {
+        segments[i].sprites.push({
+          offset: side * (far + 3.0 + rnd(i, 17) * 6.0),
+          type: "tree",
+          seed: rnd(i, 18),
+          scale: 0.7 + rnd(i, 19) * 0.6,
         });
       }
     } else if (r < 0.40) {
@@ -987,9 +2407,9 @@ function resetCars() {
       offset: i % 9 === 0
         ? (i % 2 ? 1 : -1) * (0.88 + Math.random() * 0.3)
         : lane * LANE_STEP + (Math.random() - 0.5) * 0.08,
-      // spread the field through a wide band ahead of the player, with jitter,
-      // so the road is busy without cars stacking into a single wall
-      z: (i / count) * (SEG_LEN * 1050) + Math.random() * SEG_LEN * 6,
+      // Spread the field through the range the 3D camera can actually see.
+      // (The old 2D spread was 100k+ units, which left the 3D view empty.)
+      z: (i / count) * (SEG_LEN * 130) + Math.random() * SEG_LEN * 4,
       speed: MAX_SPEED * (0.42 + Math.random() * 0.26) * diff().trafficSpeed,
       color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
       body: CAR_BODIES[Math.floor(Math.random() * CAR_BODIES.length)],
@@ -1552,10 +2972,12 @@ function update(dt) {
   if (keys.left)  playerX -= dx;
   if (keys.right) playerX += dx;
 
-  // centrifugal drift: a gentle outward pull in curves, independent of steering
-  // rate and clamped so an idle car drifts but never leaves the road by itself
-  const curvePush = playerSegment.curve * CENTRIFUGAL * speedPct * dt;
+  // Centrifugal drift: a gentle outward pull in curves, independent of the
+  // steering rate. Clamped per SECOND, then scaled by dt exactly once — it used
+  // to be scaled by dt twice, which made the pull grow with frame time and
+  // pinned the car against the wall on slow frames.
   const MAX_PUSH_PER_SEC = 0.55;
+  const curvePush = playerSegment.curve * CENTRIFUGAL * speedPct;
   playerX += Math.max(-MAX_PUSH_PER_SEC, Math.min(MAX_PUSH_PER_SEC, curvePush)) * dt;
 
   // nitro
@@ -1640,63 +3062,9 @@ function project(p, camX, camY, camZ) {
   p.screen.w = p.screen.scale * ROAD_W * W / 2;
 }
 
-function renderSegment(s1, s2, color) {
-  const { x: x1, y: y1, w: w1 } = s1;
-  const { x: x2, y: y2, w: w2 } = s2;
-  const r1 = w1 / 6, r2 = w2 / 6;
-  const l1 = w1 / 36, l2 = w2 / 36;
-
-  // grass (segments overlap by 1px; light bands paint last so they cleanly
-  // cover the dark band's overlap — kills horizontal seam lines)
-  ctx.fillStyle = color.grass;
-  ctx.fillRect(0, y2, W, y1 - y2 + 1);
-
-  // rumble strips
-  ctx.fillStyle = color.rumble;
-  ctx.beginPath();
-  ctx.moveTo(x1 - w1 - r1, y1); ctx.lineTo(x1 - w1, y1);
-  ctx.lineTo(x2 - w2, y2);      ctx.lineTo(x2 - w2 - r2, y2);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x1 + w1 + r1, y1); ctx.lineTo(x1 + w1, y1);
-  ctx.lineTo(x2 + w2, y2);      ctx.lineTo(x2 + w2 + r2, y2);
-  ctx.closePath(); ctx.fill();
-
-  // road (1px vertical overshoot hides sliver gaps between bands)
-  ctx.fillStyle = color.road;
-  ctx.beginPath();
-  ctx.moveTo(x1 - w1, y1 + 1); ctx.lineTo(x1 + w1, y1 + 1);
-  ctx.lineTo(x2 + w2, y2 - 1); ctx.lineTo(x2 - w2, y2 - 1);
-  ctx.closePath(); ctx.fill();
-
-  // lane markers (only on light bands = dashed effect)
-  if (color.lane && w1 > 4) {
-    ctx.fillStyle = color.lane;
-    for (let lane = -1; lane <= 1; lane += 2) {
-      const lx1 = x1 + (w1 * 2 * lane) / LANES;
-      const lx2 = x2 + (w2 * 2 * lane) / LANES;
-      ctx.beginPath();
-      ctx.moveTo(lx1 - l1 / 2, y1); ctx.lineTo(lx1 + l1 / 2, y1);
-      ctx.lineTo(lx2 + l2 / 2, y2); ctx.lineTo(lx2 - l2 / 2, y2);
-      ctx.closePath(); ctx.fill();
-    }
-  }
-}
-
 // ============================================================
 //  SPRITE DRAWING — all vector art, tinted by the active theme.
 // ============================================================
-
-function roundRect(x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
 
 function shade(hex, amt) {
   const n = parseInt(hex.slice(1), 16);
@@ -1709,211 +3077,7 @@ function shade(hex, amt) {
 // Pick a traffic-car body shape so the road isn't all the same silhouette.
 const CAR_BODIES = ["coupe", "hatch", "van", "truck"];
 
-function drawCar(x, y, w, color, opts) {
-  opts = opts || {};
-  if (w < 2) return;
-  const body = opts.body || "coupe";
-  const h = w * (body === "truck" ? 0.82 : body === "van" ? 0.72 : body === "hatch" ? 0.60 : 0.55);
-
-  ctx.save();
-  ctx.translate(x, y);
-
-  // ---- ground shadow + contact darkening ----
-  ctx.fillStyle = "rgba(0,0,0,0.34)";
-  ctx.beginPath();
-  ctx.ellipse(0, -h * 0.03, w * 0.54, h * 0.11, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // ---- wheels (drawn behind the body) ----
-  ctx.fillStyle = "#141414";
-  const wy = -h * 0.30, ww = w * 0.17, wh = h * 0.30;
-  roundRect(-w * 0.54, wy, ww, wh, ww * 0.28); ctx.fill();
-  roundRect( w * 0.37, wy, ww, wh, ww * 0.28); ctx.fill();
-  // tyre highlight
-  ctx.fillStyle = "rgba(255,255,255,0.10)";
-  ctx.fillRect(-w * 0.52, wy + wh * 0.1, ww * 0.35, wh * 0.8);
-  ctx.fillRect( w * 0.39, wy + wh * 0.1, ww * 0.35, wh * 0.8);
-
-  // ---- main body: vertical gradient + top highlight ----
-  const bg = ctx.createLinearGradient(0, -h * 0.72, 0, 0);
-  bg.addColorStop(0, shade(color, 42));
-  bg.addColorStop(0.42, color);
-  bg.addColorStop(0.82, shade(color, -38));
-  bg.addColorStop(1, shade(color, -68));
-  ctx.fillStyle = bg;
-  const bodyTop = -h * 0.64;
-  roundRect(-w * 0.5, bodyTop, w, h * 0.64, w * 0.10);
-  ctx.fill();
-
-  // specular sweep across the boot lid
-  const spec = ctx.createLinearGradient(-w * 0.5, 0, w * 0.5, 0);
-  spec.addColorStop(0, "rgba(255,255,255,0)");
-  spec.addColorStop(0.34, "rgba(255,255,255,0.16)");
-  spec.addColorStop(0.52, "rgba(255,255,255,0.05)");
-  spec.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = spec;
-  roundRect(-w * 0.5, bodyTop, w, h * 0.30, w * 0.10);
-  ctx.fill();
-
-  // ---- cabin / rear glass ----
-  const cabW = body === "truck" ? w * 0.80 : body === "van" ? w * 0.74 : w * 0.66;
-  const cabH = body === "truck" ? h * 0.30 : h * 0.34;
-  const cabY = bodyTop - cabH * 0.92;
-  const glass = ctx.createLinearGradient(0, cabY, 0, cabY + cabH);
-  glass.addColorStop(0, "#3a4a63");
-  glass.addColorStop(0.45, "#1b2436");
-  glass.addColorStop(1, "#101827");
-  ctx.fillStyle = glass;
-  roundRect(-cabW / 2, cabY, cabW, cabH, w * 0.10);
-  ctx.fill();
-  // glass reflection
-  ctx.fillStyle = "rgba(180,215,255,0.22)";
-  roundRect(-cabW / 2 + cabW * 0.10, cabY + cabH * 0.14, cabW * 0.32, cabH * 0.30, w * 0.04);
-  ctx.fill();
-
-  // roof
-  ctx.fillStyle = shade(color, -50);
-  if (body === "truck") {
-    // open bed with slats
-    ctx.fillRect(-w * 0.40, cabY + cabH * 0.6, w * 0.80, h * 0.10);
-    ctx.fillStyle = shade(color, -72);
-    for (let i = 0; i < 4; i++) ctx.fillRect(-w * 0.36 + i * w * 0.19, cabY + cabH * 0.66, w * 0.12, h * 0.05);
-  } else {
-    roundRect(-cabW / 2 - w * 0.04, cabY - h * 0.045, cabW + w * 0.08, h * 0.075, w * 0.05);
-    ctx.fill();
-  }
-
-  // ---- spoiler (coupe / hatch) ----
-  if (body === "coupe" || body === "hatch") {
-    ctx.fillStyle = shade(color, -62);
-    ctx.fillRect(-w * 0.52, bodyTop - h * 0.26, w * 1.04, h * 0.07);
-    ctx.fillRect(-w * 0.41, bodyTop - h * 0.20, w * 0.055, h * 0.20);
-    ctx.fillRect( w * 0.355, bodyTop - h * 0.20, w * 0.055, h * 0.20);
-  }
-
-  // ---- tail lights ----
-  const braking = !!opts.brake;
-  const lit = braking || PAL.stars > 0.5;   // lights read strongly at night
-  ctx.fillStyle = braking ? "#ff2a48" : lit ? "#e8324a" : "#a5142c";
-  if (lit) { ctx.shadowColor = braking ? "#ff3355" : "#ff4466"; ctx.shadowBlur = w * 0.16; }
-  const tlY = bodyTop + h * 0.10;
-  const tlW = w * 0.24, tlH = h * 0.085;
-  roundRect(-w * 0.46, tlY, tlW, tlH, tlH * 0.4); ctx.fill();
-  roundRect( w * 0.22, tlY, tlW, tlH, tlH * 0.4); ctx.fill();
-  ctx.shadowBlur = 0;
-  // inner bright core
-  ctx.fillStyle = braking ? "#ffd0d8" : "rgba(255,190,200,0.75)";
-  ctx.fillRect(-w * 0.44, tlY + tlH * 0.22, tlW * 0.55, tlH * 0.36);
-  ctx.fillRect( w * 0.24, tlY + tlH * 0.22, tlW * 0.55, tlH * 0.36);
-
-  // ---- bumper, plate, exhaust ----
-  ctx.fillStyle = "rgba(0,0,0,0.30)";
-  ctx.fillRect(-w * 0.5, -h * 0.17, w, h * 0.17);
-  ctx.fillStyle = "#eef1f5";
-  roundRect(-w * 0.12, -h * 0.315, w * 0.24, h * 0.125, w * 0.02);
-  ctx.fill();
-  ctx.fillStyle = "#2a3140";
-  ctx.fillRect(-w * 0.10, -h * 0.29, w * 0.20, h * 0.03);
-  // exhaust tips
-  ctx.fillStyle = "#6c7480";
-  ctx.fillRect(-w * 0.30, -h * 0.10, w * 0.09, h * 0.075);
-  ctx.fillRect( w * 0.21, -h * 0.10, w * 0.09, h * 0.075);
-
-  // ---- nitro flames ----
-  if (opts.nitro) {
-    const fl = h * (0.34 + Math.random() * 0.30);
-    const fg = ctx.createLinearGradient(0, 0, 0, fl);
-    fg.addColorStop(0, "rgba(220,248,255,0.98)");
-    fg.addColorStop(0.35, "rgba(105,180,255,0.85)");
-    fg.addColorStop(0.72, "rgba(80,110,255,0.45)");
-    fg.addColorStop(1, "rgba(80,110,255,0)");
-    ctx.fillStyle = fg;
-    for (const sx of [-0.26, 0.26]) {
-      ctx.beginPath();
-      ctx.moveTo(w * (sx - 0.075), 0);
-      ctx.lineTo(w * (sx + 0.075), 0);
-      ctx.lineTo(w * sx + (Math.random() - 0.5) * w * 0.06, fl);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-
-function drawTree(x, y, w, h, seed) {
-  ctx.save();
-  ctx.translate(x, y);
-  // trunk
-  ctx.fillStyle = PAL.treeTrunk;
-  ctx.fillRect(-w * 0.07, -h * 0.30, w * 0.14, h * 0.30);
-  // layered conifer with per-layer light/shade
-  const layers = 4;
-  for (let i = 0; i < layers; i++) {
-    const t = i / (layers - 1);
-    const cw = w * (0.92 - t * 0.52);
-    const cy = -h * (0.22 + t * 0.62);
-    const grad = ctx.createLinearGradient(-cw / 2, 0, cw / 2, 0);
-    grad.addColorStop(0, PAL.treeLeaf[1]);
-    grad.addColorStop(0.45, PAL.treeLeaf[0]);
-    grad.addColorStop(1, PAL.treeLeaf[1]);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(0, cy - h * 0.34);
-    ctx.lineTo(-cw / 2, cy);
-    ctx.lineTo(cw / 2, cy);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-function drawSign(x, y, w, h, seed) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = "#8a8f9a";
-  ctx.fillRect(-w * 0.03, -h * 0.36, w * 0.06, h * 0.36);
-  ctx.fillStyle = seed > 0.5 ? "#e63946" : "#1d5fd6";
-  roundRect(-w * 0.24, -h * 0.70, w * 0.48, h * 0.34, w * 0.05); ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.88)";
-  ctx.fillRect(-w * 0.15, -h * 0.59, w * 0.30, h * 0.045);
-  ctx.fillRect(-w * 0.15, -h * 0.50, w * 0.21, h * 0.045);
-  ctx.restore();
-}
-
-function drawPost(x, y, w, h) {
-  ctx.fillStyle = "#dfe4ec";
-  ctx.fillRect(x - w / 2, y - h, w, h);
-  ctx.fillStyle = "#e02b4d";
-  ctx.fillRect(x - w / 2, y - h * 0.80, w, h * 0.22);
-}
-
-function drawBoulder(x, y, w, h, seed) {
-  ctx.save();
-  ctx.translate(x, y);
-  const g = ctx.createLinearGradient(0, -h, 0, 0);
-  g.addColorStop(0, "#9aa3ae");
-  g.addColorStop(1, "#5a626d");
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.ellipse(0, -h * 0.34, w * 0.5, h * 0.36, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
 // Palm-ish tree for variety on some segments
-function drawBush(x, y, w, h, seed) {
-  ctx.save();
-  ctx.translate(x, y);
-  const g = ctx.createLinearGradient(0, -h, 0, 0);
-  g.addColorStop(0, PAL.treeLeaf[0]);
-  g.addColorStop(1, PAL.treeLeaf[1]);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.ellipse(0, -h * 0.35, w * 0.5, h * 0.38, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
 // ============================================================
 //  SKY — gradient, stars, sun/moon with glow, clouds, ridges
 // ============================================================
@@ -1931,350 +3095,50 @@ for (let i = 0; i < 9; i++) {
   });
 }
 
-function drawSky(now) {
-  const hz = horizonY;
-  // ---- sky gradient ----
-  const g = ctx.createLinearGradient(0, 0, 0, hz);
-  g.addColorStop(0, PAL.skyTop);
-  g.addColorStop(0.55, PAL.skyMid);
-  g.addColorStop(1, PAL.skyBot);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, hz);
-
-  // ---- stars (night / dusk, fading toward the horizon) ----
-  if (PAL.stars > 0) {
-    for (const st of stars) {
-      const tw = 0.55 + 0.45 * Math.sin(now * 0.0016 + st.t);
-      const a = PAL.stars * tw * (1 - st.y * 0.55);
-      if (a <= 0.02) continue;
-      ctx.fillStyle = "rgba(255,255,255," + a.toFixed(3) + ")";
-      ctx.beginPath();
-      ctx.arc(st.x * W, st.y * hz * 0.82, st.r * (W / 900), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // ---- sun / moon ----
-  const sx = W * PAL.sunX, sy = hz * PAL.sunY;
-  const sr = Math.min(W, H) * PAL.sunR;
-  // outer atmospheric glow
-  const glow = ctx.createRadialGradient(sx, sy, sr * 0.35, sx, sy, sr * 3.4);
-  glow.addColorStop(0, PAL.sunGlow);
-  glow.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(sx, sy, sr * 3.4, 0, Math.PI * 2); ctx.fill();
-  // disc
-  const disc = ctx.createRadialGradient(sx - sr * 0.2, sy - sr * 0.2, sr * 0.1, sx, sy, sr);
-  disc.addColorStop(0, PAL.sunCore);
-  disc.addColorStop(1, PAL.sunColor);
-  ctx.fillStyle = disc;
-  ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
-  // moon craters
-  if (PAL.isMoon) {
-    ctx.fillStyle = "rgba(190,205,225,0.35)";
-    ctx.beginPath(); ctx.arc(sx - sr * 0.28, sy - sr * 0.22, sr * 0.20, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(sx + sr * 0.30, sy + sr * 0.12, sr * 0.15, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(sx + sr * 0.02, sy + sr * 0.42, sr * 0.11, 0, Math.PI * 2); ctx.fill();
-  }
-  // soft sun rays
-  if (PAL.sunRays) {
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.rotate(now * 0.00004);
-    for (let i = 0; i < 12; i++) {
-      ctx.rotate(Math.PI / 6);
-      const rg = ctx.createLinearGradient(0, 0, 0, -sr * 2.6);
-      rg.addColorStop(0, "rgba(255,246,205,0.13)");
-      rg.addColorStop(1, "rgba(255,246,205,0)");
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.moveTo(-sr * 0.16, 0);
-      ctx.lineTo(0, -sr * 2.6);
-      ctx.lineTo(sr * 0.16, 0);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // ---- parallax clouds ----
-  const drift = now * 0.006;
-  for (const cl of clouds) {
-    const cx = ((cl.x * W - drift * cl.sp * 60 - playerX * 26) % (W * 1.4) + W * 1.4) % (W * 1.4) - W * 0.2;
-    const cy = cl.y * hz * 0.85;
-    const cr = W * 0.035 * cl.s;
-    ctx.fillStyle = PAL.cloud;
-    for (const [ox, oy, rr] of [[-1.5, 0.1, 0.75], [-0.5, -0.35, 1.0], [0.6, -0.15, 0.85], [1.5, 0.15, 0.62]]) {
-      ctx.beginPath();
-      ctx.arc(cx + ox * cr, cy + oy * cr, cr * rr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = PAL.cloudShade;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + cr * 0.34, cr * 1.85, cr * 0.34, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // ---- distant ridges (two parallax layers, shaded faces) ----
-  const farOff = (playerX * 46) % (W * 0.5);
-  const farBase = Math.min(W * 0.10, H * 0.055);
-  ctx.fillStyle = PAL.mountainFar;
-  ctx.beginPath();
-  ctx.moveTo(-W * 0.02, hz - farBase * 0.2);
-  for (let x = -W * 0.5; x <= W * 1.5; x += W * 0.07) {
-    const hh = farBase * (1.0 + 0.85 * Math.abs(Math.sin((x + farOff) * 0.0042)));
-    ctx.lineTo(x, hz - farBase * 0.2 - hh);
-  }
-  ctx.lineTo(W * 1.02, hz - farBase * 0.2);
-  ctx.closePath(); ctx.fill();
-  // shaded faces on the far ridge
-  ctx.fillStyle = PAL.mountainFarShade;
-  ctx.beginPath();
-  ctx.moveTo(-W * 0.02, hz - farBase * 0.2);
-  for (let x = -W * 0.5; x <= W * 1.5; x += W * 0.07) {
-    const hh = farBase * (1.0 + 0.85 * Math.abs(Math.sin((x + farOff) * 0.0042)));
-    ctx.lineTo(x + W * 0.035, hz - farBase * 0.2 - hh * 0.45);
-  }
-  ctx.lineTo(W * 1.02, hz - farBase * 0.2);
-  ctx.closePath(); ctx.fill();
-
-  const nearOff = (playerX * 96) % (W * 0.4);
-  const nearBase = Math.min(W * 0.055, H * 0.03);
-  ctx.fillStyle = PAL.mountainNear;
-  ctx.beginPath();
-  ctx.moveTo(-W * 0.02, hz - nearBase * 0.15);
-  for (let x = -W * 0.4; x <= W * 1.4; x += W * 0.05) {
-    const hh = nearBase * (0.75 + 0.9 * Math.abs(Math.cos((x + nearOff) * 0.0058)));
-    ctx.lineTo(x, hz - nearBase * 0.15 - hh);
-  }
-  ctx.lineTo(W * 1.02, hz - nearBase * 0.15);
-  ctx.closePath(); ctx.fill();
-
-  // horizon haze so the tarmac blends into the distance
-  const haze = ctx.createLinearGradient(0, hz - H * 0.10, 0, hz + H * 0.01);
-  haze.addColorStop(0, "rgba(0,0,0,0)");
-  haze.addColorStop(1, PAL.fog);
-  ctx.fillStyle = haze;
-  ctx.fillRect(0, hz - H * 0.10, W, H * 0.11);
-}
-
 // ============================================================
 //  WEATHER — rain streaks + snow flakes (screen-space)
 // ============================================================
-const weather = [];
-function seedWeather() {
-  weather.length = 0;
-  const n = 220;
-  for (let i = 0; i < n; i++) {
-    weather.push({
-      x: Math.random(), y: Math.random(),
-      sp: 0.55 + Math.random() * 0.85,
-      len: 0.4 + Math.random() * 0.9,
-      sway: Math.random() * Math.PI * 2,
-    });
-  }
-}
-seedWeather();
-
-function drawWeather(dt, now) {
-  if (!PAL.rain && !PAL.snow) return;
-  if (PAL.rain) {
-    ctx.strokeStyle = "rgba(190,215,240,0.42)";
-    ctx.lineWidth = Math.max(1, W / 900);
-    ctx.beginPath();
-    for (const p of weather) {
-      p.y += p.sp * dt * 2.6;
-      p.x += dt * 0.06;
-      if (p.y > 1.05) { p.y = -0.05; p.x = Math.random(); }
-      if (p.x > 1.05) p.x -= 1.1;
-      const px = p.x * W, py = p.y * H;
-      const len = p.len * H * 0.055;
-      ctx.moveTo(px, py);
-      ctx.lineTo(px - len * 0.16, py + len);
-    }
-    ctx.stroke();
-    // wet road sheen
-    if (PAL.roadShine > 0) {
-      const sheen = ctx.createLinearGradient(0, H * 0.55, 0, H);
-      sheen.addColorStop(0, "rgba(180,210,240," + (PAL.roadShine * 0.28).toFixed(3) + ")");
-      sheen.addColorStop(1, "rgba(180,210,240,0)");
-      ctx.fillStyle = sheen;
-      ctx.fillRect(0, H * 0.55, W, H * 0.45);
-    }
-  }
-  if (PAL.snow) {
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
-    for (const p of weather) {
-      p.y += p.sp * dt * 0.30;
-      p.x += Math.sin(now * 0.001 + p.sway) * 0.0004;
-      if (p.y > 1.05) { p.y = -0.05; p.x = Math.random(); }
-      if (p.x > 1.05) p.x -= 1.1;
-      if (p.x < -0.05) p.x += 1.1;
-      const r = (1.2 + p.len * 1.5) * (W / 900);
-      ctx.beginPath();
-      ctx.arc(p.x * W, p.y * H, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-}
-
-function render(dt) {
-  const now = performance.now();
-  drawSky(now);
-
-  const baseSegment = findSegment(position);
-  const basePct = (position % SEG_LEN) / SEG_LEN;
-  const playerSegment = findSegment(position + PLAYER_Z);
-  const playerPct = ((position + PLAYER_Z) % SEG_LEN) / SEG_LEN;
-  const playerY = playerSegment.p1.world.y + (playerSegment.p2.world.y - playerSegment.p1.world.y) * playerPct;
-
-  const shakeAmt = settings.cameraShake ? shake : 0;
-  const shX = shakeAmt ? (Math.random() - 0.5) * shakeAmt : 0;
-  const shY = shakeAmt ? (Math.random() - 0.5) * shakeAmt * 0.6 : 0;
-
-  let maxY = H;
-  let x = 0;
-  let dx = -(baseSegment.curve * basePct);
-  const camXbase = playerX * ROAD_W;
-  const camY = playerY + CAM_H;
-
-  for (let n = 0; n < DRAW_DIST; n++) {
-    const seg = segments[(baseSegment.index + n) % segments.length];
-    const looped = seg.index < baseSegment.index;
-    const camZ = position - (looped ? trackLength : 0);
-    const fog = Math.exp(-0.000013 * n * n * 4);
-
-    project(seg.p1, camXbase - x + shX, camY + shY, camZ);
-    project(seg.p2, camXbase - x - dx + shX, camY + shY, camZ);
-
-    x += dx;
-    dx += seg.curve;
-
-    if (seg.p1.camera.z <= CAM_DEPTH || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxY) { seg.visible = false; continue; }
-    seg.visible = true;
-
-    renderSegment(seg.p1.screen, seg.p2.screen, seg.color);
-    maxY = seg.p2.screen.y;
-
-    // fog blend
-    if (fog < 0.98) {
-      ctx.globalAlpha = (1 - fog) * 0.9;
-      ctx.fillStyle = PAL.fog;
-      ctx.fillRect(0, seg.p2.screen.y, W, seg.p1.screen.y - seg.p2.screen.y + 1);
-      ctx.globalAlpha = 1;
-    }
-  }
-
-  // ---- roadside sprites (far to near, only unoccluded segments) ----
-  for (let n = DRAW_DIST - 1; n >= 1; n--) {
-    const seg = segments[(baseSegment.index + n) % segments.length];
-    if (!seg.visible || !seg.sprites.length || seg.p1.screen.w < 3) continue;
-    const fog = Math.exp(-0.000013 * n * n * 4);
-    const hw = seg.p1.screen.w;
-    const sy = seg.p1.screen.y;
-    for (const sp of seg.sprites) {
-      const sx = seg.p1.screen.x + hw * sp.offset;
-      const sc = sp.scale || 1;
-      ctx.globalAlpha = fog;
-      if (sp.type === "tree") {
-        const hh = hw * 1.05 * sc, ww = hw * 0.38 * sc;
-        if (hh > 5) drawTree(sx, sy, ww, hh, sp.seed);
-      } else if (sp.type === "bush") {
-        const hh = hw * 0.34 * sc, ww = hw * 0.40 * sc;
-        if (hh > 3) drawBush(sx, sy, ww, hh, sp.seed);
-      } else if (sp.type === "boulder") {
-        const hh = hw * 0.26 * sc, ww = hw * 0.30 * sc;
-        if (hh > 3) drawBoulder(sx, sy, ww, hh, sp.seed);
-      } else if (sp.type === "sign") {
-        const hh = hw * 0.46, ww = hw * 0.26;
-        if (hh > 4) drawSign(sx, sy, ww, hh, sp.seed);
-      } else {
-        const hh = hw * 0.22, ww = hw * 0.055;
-        if (hh > 3) drawPost(sx, sy, ww, hh);
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  // ---- traffic (far to near, only unoccluded segments) ----
-  for (let n = DRAW_DIST - 1; n >= 1; n--) {
-    const seg = segments[(baseSegment.index + n) % segments.length];
-    if (!seg.visible || !seg.cars.length) continue;
-    // skip everything nearer than the player's own bumper, otherwise cars that
-    // are "behind" the player get drawn as giant foreground blobs
-    if (seg.p1.camera.z < CAR_NEAR_CUT || seg.p1.screen.scale <= 0) continue;
-    // huge near-camera sprites look wrong, so clamp the drawn width
-    
-    const fog = Math.exp(-0.000013 * n * n * 4);
-    if (fog < 0.08) continue;
-    const cw = Math.min(seg.p1.screen.w * CAR_SCALE, W * 0.55);
-    if (cw < 3) continue;
-    ctx.globalAlpha = fog;
-    for (const car of seg.cars) {
-      const cx = seg.p1.screen.x + seg.p1.screen.w * car.offset;
-      drawCar(cx, seg.p1.screen.y, cw, car.color, { body: car.body });
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  // ---- player car ----
-  const bounce = Math.sin(performance.now() * 0.021) * (speed / MAX_SPEED) * H * 0.004;
-  const steerIn = (keys.left ? -1 : 0) + (keys.right ? 1 : 0);
-  const tilt = steerIn * 0.028 * (0.3 + 0.7 * speed / MAX_SPEED);
-  let spin = 0, lift = 0;
-  if (state === STATE.CRASHED) {
-    const k = clamp((CRASH_DUR - crashT) / CRASH_DUR, 0, 1);
-    spin = k * Math.PI * 2.4;                 // barrel roll
-    lift = -Math.sin(k * Math.PI) * H * 0.13; // hop off the ground
-  }
-  // sized to sit naturally in one lane (road would be 2*roadWAtPlayer px wide)
-  const roadWAtPlayer = (CAM_DEPTH / PLAYER_Z) * ROAD_W * (W / 2);
-  // in portrait the road is very wide at the bottom of a tall screen; cap the
-  // car size by width so it stays a believable proportion of the view
-  const pw = Math.min(roadWAtPlayer * CAR_SCALE, W * 0.42);
-  ctx.save();
-  ctx.translate(W / 2 + steerIn * W * 0.006, H - playfieldLift + bounce + lift);
-  ctx.rotate(tilt + spin);
-  drawCar(0, 0, pw, "#ff3d5a", { brake: keys.down, nitro: nitroActive, body: "coupe" });
-  ctx.restore();
-
-  // speed lines during nitro
-  if (nitroActive && state === STATE.RACING) {
-    ctx.strokeStyle = "rgba(150,225,255,0.35)";
-    ctx.lineWidth = Math.max(1, W / 640);
-    for (let i = 0; i < 9; i++) {
-      const sx = Math.random() * W;
-      const sy = Math.random() * H * 0.8;
-      const len = H * (0.05 + Math.random() * 0.09);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx, sy + len);
-      ctx.stroke();
-    }
-  }
-
-  // ---- weather overlay ----
-  drawWeather(dt, now);
-
-  // vignette
-  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.98);
-  vg.addColorStop(0, "rgba(0,0,0,0)");
-  vg.addColorStop(1, "rgba(0,0,0," + PAL.vignette.toFixed(2) + ")");
-  ctx.fillStyle = vg;
-  ctx.fillRect(0, 0, W, H);
-}
 
 // ---------- Main loop ----------
 let lastTime = performance.now();
 let hudTick = 0;
+let simClock = 0;   // total simulated seconds; tests use it to reason about drift
 
-let fpsFrames = 0, fpsAccum = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
+// ---------- Boot ----------
+loadSettings();
+
+const glReady = initGL(canvas);
+if (!glReady) {
+  // No WebGL2: say so plainly instead of showing a black screen.
+  const el = document.getElementById("menu");
+  if (el) {
+    el.innerHTML = '<h1 class="logo">RAVION</h1>' +
+      '<p class="tagline">This browser cannot run the 3D engine.<br>' +
+      'WebGL&nbsp;2 is required — try a current Chrome, Safari or Firefox.</p>';
+  }
+} else {
+  buildFlameMesh();
+  initWeather() && seedWeatherParticles();
+  applyTheme(settings.theme);
+  buildTrack();
+  resetCars();
+  fitCanvas();
+  buildAllAssets();
+  window.addEventListener("resize", fitCanvas);
+  window.addEventListener("orientationchange", () => setTimeout(fitCanvas, 120));
+  applySettings();
+  requestAnimationFrame((t) => { lastTime = t; requestAnimationFrame(frame3D); });
+}
+
+function frame3D(now) {
+  requestAnimationFrame(frame3D);
   let dt = (now - lastTime) / 1000;
   lastTime = now;
+  if (!(dt > 0)) dt = 0.016;
+  // Cap at 100 ms: long enough that a slow frame still advances the sim at a
+  // sane rate, short enough that a tab-switch stall can't teleport the car.
+  dt = Math.min(dt, 0.1);
 
-  // fps badge
   if (settings.showFps) {
     fpsFrames++;
     fpsAccum += dt;
@@ -2284,38 +3148,25 @@ function frame(now) {
       fpsFrames = 0; fpsAccum = 0;
     }
   }
-  if (!(dt > 0)) dt = 0.016;
-  dt = Math.min(dt, 0.05);
+
+  simClock += dt;
 
   switch (state) {
-    case STATE.MENU: {
-      // attract mode: slow camera drift through the track
+    case STATE.MENU:
       position = (position + 560 * dt) % trackLength;
       playerX = Math.sin(now * 0.00024) * 0.42;
       updateTraffic(dt);
       break;
-    }
     case STATE.PAUSED:
       break;
     default:
       update(dt);
   }
 
-  render(dt);
+  render3D(dt);
   if ((hudTick++ & 1) === 0) updateHUD();
   updateAudio();
 }
-
-// ---------- Boot ----------
-loadSettings();
-applyTheme(settings.theme);
-buildTrack();
-resetCars();
-fitCanvas();
-window.addEventListener("resize", fitCanvas);
-window.addEventListener("orientationchange", () => setTimeout(fitCanvas, 120));
-applySettings();
-requestAnimationFrame((t) => { lastTime = t; requestAnimationFrame(frame); });
 </script>
 </body>
 </html>

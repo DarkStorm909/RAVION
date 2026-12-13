@@ -1,8 +1,12 @@
 # RAVION — Browser Racing Game
 
-A self-contained pseudo-3D arcade racer (OutRun style) that runs in any modern
-browser — desktop **or** phone. No build step, no dependencies, no server
-required: everything lives in a single `index.html`.
+A self-contained **3D** arcade racer that runs in any modern browser — desktop
+**or** phone. No build step, no dependencies, no server required: everything
+lives in a single `index.html`.
+
+The renderer is hand-written **WebGL 2** with no libraries: real perspective
+projection, real 3D meshes, per-vertex lighting, distance fog, headlights and
+dynamic sky.
 
 ![RAVION](screenshot.png)
 
@@ -23,6 +27,13 @@ python3 -m http.server 8080
 
 ## Features
 
+- **True 3D rendering** — a real perspective camera chases the car through a
+  genuinely three-dimensional world. Cars, pines, boulders, signs and marker
+  posts are all built from geometry, not sprites, and the road is a real ribbon
+  that bends and climbs. Lighting is per-vertex with hemispheric ambient, a key
+  light, specular highlights and sky reflection on the car paint.
+- **Headlights** — a real light cone that paints the road ahead, fading up
+  automatically as the world gets dark.
 - **Five time-of-day / weather themes** — *day*, *sunset*, *night*, *rain*
   and *snow*. Each one repaints the entire world: sky gradient, sun or moon,
   mountain ridges, grass, asphalt, rumble strips, trees and clouds. Rain adds
@@ -31,7 +42,8 @@ python3 -m http.server 8080
 - **Settings menu** — open it from the title screen or mid-race (it pauses the
   game and drops you straight back into the action). Everything is saved to
   `localStorage` and restored on the next visit:
-  - **Theme picker** with live preview swatches
+  - **Theme picker** with live preview swatches (the whole world is rebuilt in
+    the new palette — vertex colours, lighting, fog and sky)
   - **Graphics quality** — *High* / *Low* (low disables backdrop blur)
   - **Difficulty** — *Easy* / *Normal* / *Hard*, changing traffic density
     (16 / 22 / 30 cars), traffic speed, top speed and score multiplier
@@ -39,12 +51,13 @@ python3 -m http.server 8080
   - **Best score** with a reset button
 - **Pseudo-3D road engine** — segmented track with curves, hills, hillside
   parallax, fog and rumble strips.
-- **Layered scenery** — dense pine forests with two-tone foliage and trunks,
-  bushes, roadside boulders, blue distance signs and red-and-white marker
+- **Layered 3D scenery** — forests of faceted pines spilling away from the
+  road, bushes, hewn boulders, blue distance signs and red-and-white marker
   posts, all randomised along the road and rebuilt on every theme change.
 - **Traffic** — AI cars with lane discipline and four body shapes (coupe,
-  hatch, van, truck) in random colours; they are recycled ahead of you so the
-  road never runs empty. They stay visible right up to the moment of impact.
+  hatch, van, truck) in random colours, each with glass, lights, a rear wing
+  and its own wheels; they are recycled ahead of you so the road never runs
+  empty. They stay visible right up to the moment of impact.
 - **Nitro boost** — drains the bar for a 1.55× top speed, score multiplier,
   speed lines and blue exhaust flames. It is **its own throttle**: holding the
   N₂O paddle on a phone accelerates the car without also needing the gas
@@ -53,6 +66,8 @@ python3 -m http.server 8080
   overtake, +50 per clean pass.
 - **Crash & wreck** — barrel-roll wreck animation with momentum slide, crash
   screen with distance, top speed and a persistent best score (localStorage).
+- **Rain and snow** — 3D precipitation drawn as camera-facing streaks and
+  flakes, with thicker fog in the rain theme.
 - **Audio** — synthesized engine note that rises with speed, countdown beeps,
   nitro whine and crash noise via the Web Audio API (no audio files).
 - **Fully responsive** — 16:9 on desktop; on phones and tablets the canvas
@@ -98,10 +113,22 @@ respect `env(safe-area-inset-*)` so nothing hides behind notches or home bars.
 
 ## Tech
 
-Pure HTML/CSS/Canvas 2D + vanilla JavaScript. The road is projected with the
-classic segment-based technique: each segment stores a curve and a height,
-segments are projected with a perspective divide and drawn back to front with a
-painter's algorithm. Cars and scenery are vector-drawn sprites scaled by the
-projected segment width.
+Pure HTML/CSS/WebGL 2 + vanilla JavaScript — no libraries, no build step.
+
+The world comes from the same segment model the earlier 2D version used: each
+segment stores a curve and a height. At build time that is baked into real
+geometry — a road ribbon sampled along a smoothed centreline (so corners bend
+instead of kinking), verges, rumble strips, lane markings and terrain that
+follows every hill. Road chunks are uploaded as separate buffers and only the
+ones near the camera are submitted each frame.
+
+Everything is drawn with two hand-written GLSL programs: a lit shader (hemispheric
+ambient, key light with a wrap term, specular, fake sky reflection, distance fog
+and a headlight cone) and a sky shader (gradient, sun disc with core and glow,
+twinkling stars, moon craters). Rain and snow use a third small program that
+stamps camera-facing quads.
+
+**Requirements:** WebGL 2 — any current Chrome, Edge, Firefox or Safari. If it
+is unavailable the game shows a clear message instead of a black screen.
 
 Single file: **`index.html`**.

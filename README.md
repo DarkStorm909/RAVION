@@ -8,7 +8,13 @@ required: everything lives in a single `index.html`.
 
 ## Play
 
-Open `index.html` in a browser, or serve the folder:
+**Live (hosted on Vercel):**
+https://ravion-git-arena-d3fd5137-ravion-darkstorm909.vercel.app
+
+Works on desktop and mobile browsers — open it on your phone and the touch
+controls appear automatically.
+
+**Locally:** open `index.html` directly in a browser, or serve the folder:
 
 ```bash
 python3 -m http.server 8080

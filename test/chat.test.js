@@ -338,6 +338,83 @@ test('Gemini stream endpoint forwards text chunks as server-sent events', async 
   });
 });
 
+test('OpenAI quota failures fall back to Anthropic when its key is configured', async () => {
+  await withEnv({
+    RAVION_AI_PROVIDER: 'openai',
+    OPENAI_API_KEY: 'test-openai-key',
+    AI_API_KEY: undefined,
+    GPT_API: undefined,
+    GEMINI_API: undefined,
+    GEMINI_API_KEY: undefined,
+    ANTHROPIC_API_KEY: 'test-anthropic-key',
+    GROQ_API_KEY: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    const attempts = [];
+    global.fetch = async (url) => {
+      attempts.push(String(url));
+      if (attempts.length === 1) {
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({ error: { code: 'credit_balance_exhausted', message: 'Billing limit reached' } }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ content: [{ type: 'text', text: 'Anthropic backup reply.' }] }),
+      };
+    };
+    try {
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Hello' }],
+      });
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.json().answer, 'Anthropic backup reply.');
+      assert.equal(response.json().provider, 'Anthropic');
+      assert.deepEqual(attempts, [
+        'https://api.openai.com/v1/chat/completions',
+        'https://api.anthropic.com/v1/messages',
+      ]);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('a single configured provider failure explains how to enable failover', async () => {
+  await withEnv({
+    RAVION_AI_PROVIDER: 'openai',
+    OPENAI_API_KEY: 'test-openai-key',
+    AI_API_KEY: undefined,
+    GPT_API: undefined,
+    GEMINI_API: undefined,
+    GEMINI_API_KEY: undefined,
+    ANTHROPIC_API_KEY: undefined,
+    GROQ_API_KEY: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    global.fetch = async () => ({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { code: 'credit_balance_exhausted', message: 'Billing limit reached' } }),
+    });
+    try {
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Hello' }],
+      });
+      assert.equal(response.statusCode, 429);
+      assert.match(response.json().error, /OpenAI reports a quota or billing limit.*No backup provider key is configured/);
+      assert.match(response.json().error, /Vercel project environment settings/);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
 test('chat rejects invalid roles and unknown personas', async () => {
   await withEnv({ OPENAI_API_KEY: 'test-only-key', GEMINI_API: undefined, GEMINI_API_KEY: undefined }, async () => {
     const response = await invoke('POST', {

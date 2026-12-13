@@ -242,6 +242,7 @@ async function handler(req, res) {
   if (typeof res.on === 'function') res.on('close', onClientClose);
   const requestTimeout = setTimeout(() => controller.abort(), 55000);
   let lastError = { status: 502, message: 'AI providers are busy right now. Please try again shortly.' };
+  const providerFailures = [];
   let selectedAttempt = null;
 
   try {
@@ -330,6 +331,7 @@ async function handler(req, res) {
           status: 502,
           message: attemptTimedOut ? `${providerLabel} did not respond in time; trying the backup provider.` : `${providerLabel} is temporarily unavailable; trying the backup provider.`,
         };
+        providerFailures.push(`${providerLabel}: ${lastError.message.replace('; trying the backup provider.', '.')}`);
         continue;
       }
 
@@ -352,9 +354,13 @@ async function handler(req, res) {
           errorMessage = `${providerLabel} returned HTTP 429${safeCode}.`;
         }
         lastError = { status: upstream.status === 429 ? 429 : 502, message: errorMessage };
+        providerFailures.push(`${providerLabel}: ${errorMessage}`);
         cleanupAttempt();
         const retryable = [401, 403, 404, 408, 425, 429].includes(upstream.status) || upstream.status >= 500;
-        if (retryable && providerIndex < providers.length - 1) continue;
+        if (retryable) {
+          if (providerIndex < providers.length - 1) continue;
+          break;
+        }
         return sendJson(res, lastError.status, { error: lastError.message });
       }
 
@@ -365,10 +371,12 @@ async function handler(req, res) {
           cleanupAttempt();
           if (answer) return sendJson(res, 200, { answer, model: modelName, provider: providerLabel });
           lastError = { status: 502, message: `${providerLabel} returned an empty reply; trying the backup provider.` };
+          providerFailures.push(`${providerLabel}: ${lastError.message.replace('; trying the backup provider.', '.')}`);
           continue;
         } catch {
           cleanupAttempt();
           lastError = { status: 502, message: `${providerLabel} returned an unreadable reply; trying the backup provider.` };
+          providerFailures.push(`${providerLabel}: ${lastError.message.replace('; trying the backup provider.', '.')}`);
           continue;
         }
       }
@@ -381,7 +389,15 @@ async function handler(req, res) {
       if (res.destroyed) return;
       return sendJson(res, 504, { error: 'That took longer than expected. Please try again.' });
     }
-    if (!selectedAttempt) return sendJson(res, lastError.status, { error: lastError.message.replace('; trying the backup provider.', '.') });
+    if (!selectedAttempt) {
+      const failureSummary = providerFailures.length > 1
+        ? `All configured AI providers failed. ${providerFailures.join(' ')} `
+        : `${lastError.message.replace('; trying the backup provider.', '.')} `;
+      const backupHint = providers.length === 1
+        ? 'No backup provider key is configured. Add another provider key in the Vercel project environment settings to enable failover.'
+        : 'Check the configured providers in the Vercel project environment settings.';
+      return sendJson(res, lastError.status, { error: `${failureSummary}${backupHint}` });
+    }
     return await relayStream(selectedAttempt.upstream, res, selectedAttempt.provider, selectedAttempt.modelName, selectedAttempt.controller);
   } catch (error) {
     if (res.destroyed) return;

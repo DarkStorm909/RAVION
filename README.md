@@ -13,7 +13,9 @@ dynamic sky.
 ## Play
 
 **Live (hosted on Vercel):**
-https://ravion-git-arena-d3fd5137-ravion-darkstorm909.vercel.app
+https://ravion-tau.vercel.app
+
+Deployed from `main`, so that URL always serves the latest merged version.
 
 Works on desktop and mobile browsers — open it on your phone and the touch
 controls appear automatically.
@@ -49,8 +51,8 @@ python3 -m http.server 8080
     (16 / 22 / 30 cars), traffic speed, top speed and score multiplier
   - **Sound effects**, **haptic feedback**, **camera shake**, **FPS counter**
   - **Best score** with a reset button
-- **Pseudo-3D road engine** — segmented track with curves, hills, hillside
-  parallax, fog and rumble strips.
+- **Curved, undulating track** — a closed circuit of sweeping bends and rises,
+  built from the segment model and baked into real geometry.
 - **Layered 3D scenery** — forests of faceted pines spilling away from the
   road, bushes, hewn boulders, blue distance signs and red-and-white marker
   posts, all randomised along the road and rebuilt on every theme change.

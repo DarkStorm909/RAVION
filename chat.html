@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/theme.css" />
   <link rel="stylesheet" href="/chat.css" />
+  <link rel="stylesheet" href="/redesign.css" />
 </head>
 <body class="chat-page">
   <header class="chat-header">
@@ -26,6 +27,9 @@
     </nav>
     <div class="chat-header-actions">
       <button class="clear-chat-button" id="clearChat" type="button"><span aria-hidden="true">＋</span> New chat</button>
+      <button class="history-toggle" id="historyToggle" type="button" aria-expanded="false" aria-controls="historyMenu">History</button>
+      <button class="export-chat-button" id="exportChat" type="button" aria-label="Download current chat as a text file" title="Download current chat">↓</button>
+      <div class="history-menu" id="historyMenu" hidden><div class="mobile-history-heading"><strong>Recent chats</strong><button class="delete-all-chats" type="button">Clear all</button></div><div class="saved-chats" id="savedChatsMobile"></div></div>
       <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to dark mode" title="Switch to dark mode"><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.2A8.3 8.3 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" /></svg><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg></button>
       <button class="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span></button>
       <a class="home-link" href="/">Back to Ravion <span aria-hidden="true">↗</span></a>
@@ -35,15 +39,18 @@
   <main class="chat-app">
     <aside class="chat-sidebar" aria-label="Chat tools">
       <div class="sidebar-kicker">YOUR WORKSPACE</div>
-      <div class="session-card"><span class="session-icon">✳</span><div><strong>Private session</strong><small>Chats aren’t saved by Ravion</small></div></div>
+      <div class="session-card"><span class="session-icon">✳</span><div><strong>Private session</strong><small>Saved only in this browser</small></div></div>
       <div class="sidebar-rule"></div>
+      <div class="saved-chat-heading"><p class="sidebar-label">RECENT CHATS</p><button class="delete-all-chats" type="button" title="Delete all saved chats">Clear</button><button id="exportChatDesktop" type="button" title="Download current chat">↓</button></div>
+      <div class="saved-chats" id="savedChats"></div>
+      <div class="sidebar-rule starter-rule"></div>
       <p class="sidebar-label">A GOOD PLACE TO START</p>
       <button class="sidebar-prompt suggestion" type="button" data-prompt="Summarize a report clearly, with the key decisions and action items."><span>▤</span> Summarize a report</button>
       <button class="sidebar-prompt suggestion" type="button" data-prompt="Help me brainstorm unexpected product ideas for a new audience."><span>✳</span> Brainstorm ideas</button>
       <button class="sidebar-prompt suggestion" type="button" data-prompt="Outline a practical marketing plan for my next launch."><span>◎</span> Outline a plan</button>
       <button class="sidebar-prompt suggestion" type="button" data-prompt="Improve my writing so it feels warm, clear, and confident."><span>↗</span> Improve my writing</button>
       <div class="sidebar-spacer"></div>
-      <div class="sidebar-note"><span>⌑</span><p>Files you attach are read for this conversation and sent to your selected AI provider with your prompt. Ravion doesn’t store them.</p></div>
+      <div class="sidebar-note"><span>⌑</span><p>Chats and attached text are saved only in this browser. Delete a saved chat to remove it here. Your selected provider processes prompts under its own data policy.</p></div>
     </aside>
 
     <section class="chat-workspace" aria-label="Ravion chat">
@@ -66,7 +73,7 @@
           <div class="attachment-list" id="attachmentList" aria-live="polite"></div>
           <textarea id="promptInput" rows="2" maxlength="6000" placeholder="Ask anything. Start anywhere." aria-label="Your message"></textarea>
           <input id="fileInput" class="file-input" type="file" accept=".txt,.md,.csv,.json,.yaml,.yml,.log,text/plain,text/markdown,text/csv,application/json" multiple />
-          <div class="prompt-bottom"><div class="prompt-tools"><button class="icon-button" id="attachFiles" type="button" aria-label="Attach text files" title="Attach text files">＋</button><span class="file-support-hint">TXT · MD · CSV · JSON · YAML · LOG</span></div><div class="prompt-submit-wrap"><span class="character-count" id="characterCount">0 / 6000</span><span class="enter-hint">↵ to send</span><button id="sendPrompt" class="send-button" type="button" aria-label="Send prompt">↑</button></div></div>
+          <div class="prompt-bottom"><div class="prompt-tools"><button class="icon-button voice-button" id="voiceInput" type="button" aria-label="Start voice input" title="Dictate a message">🎙</button><button class="icon-button" id="attachFiles" type="button" aria-label="Attach text files" title="Attach text files">＋</button><span class="file-support-hint">TXT · MD · CSV · JSON · YAML · LOG</span></div><div class="prompt-submit-wrap"><span class="character-count" id="characterCount">0 / 6000</span><span class="enter-hint">↵ to send</span><button id="sendPrompt" class="send-button" type="button" aria-label="Send prompt">↑</button></div></div>
         </div>
         <div class="composer-footnote">Text files up to 2 MB each · Up to 3 files · Contents are sent to your configured provider</div>
       </section>

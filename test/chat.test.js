@@ -11,10 +11,16 @@ function mockResponse() {
     body: '',
     writes: [],
     headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    listeners: new Map(),
     setHeader(name, value) { this.headers[name] = value; },
     write(chunk) { this.headersSent = true; this.writes.push(String(chunk)); return true; },
     flushHeaders() { this.headersSent = true; },
-    end(body = '') { this.body = body; },
+    end(body = '') { this.body = body; this.writableEnded = true; },
+    on(name, listener) { this.listeners.set(name, [...(this.listeners.get(name) || []), listener]); return this; },
+    off(name, listener) { this.listeners.set(name, (this.listeners.get(name) || []).filter((item) => item !== listener)); return this; },
+    emit(name) { for (const listener of this.listeners.get(name) || []) listener(); },
     json() { return JSON.parse(this.body); },
   };
 }
@@ -105,6 +111,39 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
       });
       assert.equal(longResponse.statusCode, 200);
       assert.equal(sentRequest.messages.at(-1).content.length, 7000);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('a disconnected chat client aborts the upstream provider request', async () => {
+  await withEnv({
+    GPT_API: 'test-only-key',
+    OPENAI_API_KEY: undefined,
+    AI_API_KEY: undefined,
+    GEMINI_API: undefined,
+    GEMINI_API_KEY: undefined,
+    RAVION_AI_PROVIDER: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    let upstreamSignal;
+    global.fetch = async (_url, options) => {
+      upstreamSignal = options.signal;
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+      });
+    };
+    try {
+      const req = { method: 'POST', body: { model: 'Sage 2.1', messages: [{ role: 'user', content: 'Hello' }] }, headers: { 'x-forwarded-for': 'disconnect-test' } };
+      const response = mockResponse();
+      const handled = chatHandler(req, response);
+      await new Promise((resolve) => setImmediate(resolve));
+      response.destroyed = true;
+      response.emit('close');
+      await handled;
+      assert.equal(upstreamSignal.aborted, true);
+      assert.equal(response.headersSent, false);
     } finally {
       global.fetch = originalFetch;
     }

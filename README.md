@@ -14,7 +14,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:4173`. Run `npm run build` for the production bundle. The browser calls `/api/chat`; provider keys remain on the server. Ravion does not persist chat history; the current conversation is held in the browser and forwarded to the selected provider. Review your provider’s data and free-tier limits before sending sensitive content.
+Open `http://localhost:4173`. Run `npm run build` for the production bundle. The browser calls `/api/chat`; provider keys remain on the server. Chat sessions are saved locally in this browser (including prompt context for attached text files), never to Ravion's server. Use the History menu to reopen or delete chats, Clear all to erase local history, or Export to download a plain-text transcript. Review your provider’s data and free-tier limits before sending sensitive content.
 
 ### Environment options
 
@@ -26,7 +26,7 @@ Open `http://localhost:4173`. Run `npm run build` for the production bundle. The
 - `OPENAI_MODEL` or `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, `RAVION_MODEL_ATLAS` — optional OpenAI model IDs.
 - `PORT` — optional local server port (defaults to `4173`).
 
-Sage, Spark, and Atlas are behavior presets; the provider model can be configured separately. `Think deeper` requests a more considered answer without exposing private chain-of-thought. The dedicated `/chat` page supports up to three UTF-8 text attachments per message (`.txt`, `.md`, `.csv`, `.json`, `.yaml`, `.yml`, `.log`), up to 2 MB per file and 8,000 extracted characters total. Attachment text is sent to the configured AI provider with the prompt; Ravion does not store uploaded files or chat history. The endpoint applies request validation and a basic per-IP rate limit.
+Sage, Spark, and Atlas are behavior presets; the provider model can be configured separately. `Think deeper` requests a more considered answer without exposing private chain-of-thought. Chat streams responses and supports follow-up context, stop generation, regenerate, safe Markdown rendering, copy/export, optional browser speech recognition/read-aloud, and up to eight browser-local conversation sessions. Voice dictation is handled by the browser’s speech service; only the recognized text is sent to the configured AI provider. The dedicated `/chat` page supports up to three UTF-8 text attachments per message (`.txt`, `.md`, `.csv`, `.json`, `.yaml`, `.yml`, `.log`), up to 2 MB per file and 8,000 extracted characters total. Attachment text is sent to the configured AI provider with the prompt and is included in local browser history until that chat is deleted. The endpoint applies request validation and a basic per-IP rate limit. Ravion does not currently provide web browsing, image generation, or account sync.
 
 ## Vercel
 

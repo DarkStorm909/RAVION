@@ -33,6 +33,43 @@ test('theme toggle supports saved preference and accessible mode labels', () => 
   assert.match(html, /class="hero-content-shell"/);
 });
 
+test('mobile landing page keeps the prompt visible and collapses long marketing sections', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'concept.css'), 'utf8');
+  assert.match(page, /class="mobile-about section-wrap"/);
+  assert.match(css, /Keep the mobile landing page focused/);
+  assert.match(css, /\.models-section, \.manifesto, \.features, \.quote-band, \.pricing, \.final-cta \{ display: none !important/);
+});
+
+test('chat provides local history, export, stop generation, and safe markdown rendering', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'chat.html'), 'utf8');
+  const script = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.match(page, /id="savedChats"/);
+  assert.match(page, /id="historyToggle"/);
+  assert.match(page, /id="exportChat"/);
+  assert.match(page, /id="voiceInput"/);
+  assert.match(script, /ravion-local-chats-v1/);
+  assert.match(script, /function addListenButton/);
+  assert.match(script, /SpeechRecognition/);
+  assert.match(script, /function saveActiveSession/);
+  assert.match(script, /function exportCurrentChat/);
+  assert.match(script, /activeRequestController\?\.abort\(\)/);
+  assert.match(script, /function renderMarkdown/);
+  assert.doesNotMatch(script, /\.innerHTML = streamed\.answer/);
+});
+
+test('homepage and chat load the shared refreshed design system', () => {
+  const home = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const chat = fs.readFileSync(path.join(__dirname, '..', 'chat.html'), 'utf8');
+  const design = fs.readFileSync(path.join(__dirname, '..', 'redesign.css'), 'utf8');
+  assert.match(home, /href="\/redesign\.css"/);
+  assert.match(chat, /href="\/redesign\.css"/);
+  assert.match(design, /Editorial sections below the hero/);
+  assert.match(design, /Conversation workspace/);
+  assert.match(design, /prefers-reduced-motion/);
+  assert.match(design, /html\[data-theme="dark"\]/);
+});
+
 test('dedicated chat page exposes responsive composer and supported file inputs', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'chat.html'), 'utf8');
   const config = fs.readFileSync(path.join(__dirname, '..', 'vite.config.mjs'), 'utf8');

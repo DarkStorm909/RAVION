@@ -330,3 +330,37 @@ html[data-theme="dark"] .hero-content-shell .attachment-chip { color: #53515a; b
   .hero-content-shell .file-support-hint { max-width: 115px; overflow: hidden; white-space: nowrap; font-size: 7px; }
   .hero-content-shell .character-count { font-size: 7px; }
 }
+
+/* Keep the mobile landing page focused: prompt first, optional detail second. */
+.mobile-about { display: none; }
+@media (max-width: 760px) {
+  .hero-content-shell .hero { padding-top: 25px; padding-bottom: 0; }
+  .hero-content-shell .hero-art { display: none; }
+  .hero-content-shell .hero-intro { margin-bottom: 0; }
+  .hero-content-shell .workbench { padding-top: 12px; padding-bottom: 28px; }
+  .hero-content-shell .trusted { height: auto; min-height: 54px; padding: 11px 0; border-bottom: 0; gap: 8px; }
+  .hero-content-shell .trusted p { margin: 0; font-size: 8px; }
+  .mobile-about { display: block; margin-top: 8px; margin-bottom: 24px; padding: 0 0 15px; color: #f4f2ee; border-bottom: 1px solid #ffffff20; }
+  .mobile-about summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 13px 0; color: #f4f2ee; font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; }
+  .mobile-about summary::-webkit-details-marker { display: none; }
+  .mobile-about summary::after { content: '+'; color: #d8fb70; font-size: 19px; font-weight: 400; }
+  .mobile-about[open] summary::after { content: '−'; }
+  .mobile-about summary span { margin-left: auto; color: #aaa8b2; font-size: 9px; font-weight: 400; }
+  .mobile-about p { max-width: 580px; margin: 0 0 9px; color: #b7b5bf; font-size: 11px; line-height: 1.7; }
+  .mobile-about > a { color: #d8fb70; font-size: 10px; }
+  .mobile-about > a span { margin-left: 5px; }
+  .models-section, .manifesto, .features, .quote-band, .pricing, .final-cta { display: none !important; }
+  .site-footer { padding-top: 13px; padding-bottom: 12px; }
+  .site-footer .footer-top { padding-bottom: 9px; }
+  .site-footer .footer-top > p, .site-footer .footer-bottom > span:last-child { display: none; }
+  .site-footer .footer-wordmark { font-size: 17px; }
+  .site-footer .footer-bottom { padding-top: 0; }
+  .hero-shell .main-nav a[href="#models"], .hero-shell .main-nav a[href="#capabilities"], .hero-shell .main-nav a[href="#studio"], .hero-shell .main-nav a[href="#pricing"] { display: none; }
+  .hero-shell .announcement a { display: none; }
+}
+@media (max-width:760px) {
+  .hero-content-shell .voice-button.is-listening { color:#fff; background:#ae545b; border-color:#ae545b; animation:voicePulse 1.2s ease-in-out infinite; }
+  .hero-content-shell #sendPrompt[aria-label="Stop generating"] { color:#fff; background:#ae545b; }
+}
+@keyframes voicePulse { 50% { box-shadow:0 0 0 4px #ae545b2e; } }
+@media (prefers-reduced-motion:reduce) { .hero-content-shell .voice-button.is-listening { animation:none; } }

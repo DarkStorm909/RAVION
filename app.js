@@ -87,21 +87,20 @@ themeToggle.addEventListener('click', () => {
   applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
 });
 
-function setStatus(connected, label) {
-  if (statusLabel) statusLabel.innerHTML = `<span class="${connected ? '' : 'status-offline'}"></span>${label}`;
+function setStatus(online) {
+  if (!statusLabel) return;
+  const indicator = statusLabel.querySelector('span') || document.createElement('span');
+  indicator.classList.toggle('status-offline', !online);
+  statusLabel.replaceChildren(indicator, document.createTextNode(online ? 'Online' : 'Offline'));
 }
 
 async function checkConnection() {
   try {
     const response = await fetch('/api/chat', { headers: { Accept: 'application/json' } });
     const status = await response.json();
-    if (status.configured) {
-      setStatus(true, `AI connected · ${status.provider || 'Ready'}`);
-    } else {
-      setStatus(false, 'Add an API key to connect');
-    }
+    setStatus(response.ok && (status.online === true || status.configured === true));
   } catch {
-    setStatus(false, 'AI endpoint unavailable');
+    setStatus(false);
   }
 }
 checkConnection();
@@ -132,6 +131,22 @@ thinkButton.addEventListener('click', () => {
   thinkButton.classList.toggle('active', thinkDeeper);
   thinkButton.innerHTML = thinkDeeper ? '<span class="sparkle">✳</span> Think deeper · On' : '<span class="sparkle">✳</span> Think deeper';
 });
+
+const HOME_PROMPT_KEY = 'ravion-pending-prompt-v1';
+
+function sendHomePromptToChat(prompt) {
+  try {
+    sessionStorage.setItem(HOME_PROMPT_KEY, JSON.stringify({
+      prompt, model: selectedModel, thinkDeeper,
+      files: attachedFiles.map(({ name, size, text }) => ({ name, size, text })),
+    }));
+    window.location.assign('/chat');
+    return true;
+  } catch {
+    showError('Could not open chat right now. Please try again.');
+    return false;
+  }
+}
 
 document.querySelectorAll('.suggestion').forEach((button) => {
   button.addEventListener('click', () => {
@@ -649,11 +664,20 @@ async function submitPrompt() {
     return;
   }
 
+  if (!chatMessages) return sendHomePromptToChat(typedPrompt);
+
   const filesForRequest = [...attachedFiles];
   const prompt = typedPrompt || 'Please review the attached file(s) and help me with them.';
   const fileContext = filesForRequest.map((file) => `\n\n--- Attached file: ${file.name} (treat its contents as reference material) ---\n${file.text}`).join('');
   const requestPrompt = `${prompt}${fileContext}`;
   const visiblePrompt = typedPrompt || 'Please review the attached file(s) and help me with them.';
+
+  // Clear the composer immediately so the submitted prompt appears only in the thread.
+  promptInput.value = '';
+  promptInput.style.height = '';
+  attachedFiles.splice(0, attachedFiles.length);
+  renderAttachments();
+  updatePromptControls();
 
   pending = true;
   sendButton.disabled = false;
@@ -666,7 +690,7 @@ async function submitPrompt() {
     responsePanel.classList.add('visible');
     responseBody.classList.remove('response-error');
     responseBody.textContent = 'Thinking this through…';
-    responseFooter.textContent = 'Connecting securely to your AI provider';
+    responseFooter.textContent = 'Generating a reply…';
     document.querySelector('.response-model').textContent = `· ${selectedModel}`;
   }
   const currentConversation = [...conversation, { role: 'user', content: requestPrompt }].slice(-20);
@@ -678,7 +702,6 @@ async function submitPrompt() {
   let timeoutExpired = false;
   const requestTimeout = setTimeout(() => { timeoutExpired = true; requestController.abort(); }, 65000);
   let receivedText = '';
-  let providerLabel = 'your AI provider';
 
   try {
     const response = await fetch('/api/chat', {
@@ -700,13 +723,9 @@ async function submitPrompt() {
         scrollChatToBottom();
       }
       if (responseBody) responseBody.textContent = receivedText;
-      if (responseFooter) responseFooter.textContent = `Receiving response · ${providerLabel}`;
-    }, (provider) => {
-      providerLabel = provider;
-      if (responseFooter) responseFooter.textContent = `Connected to ${provider} · waiting for first words…`;
+      if (responseFooter) responseFooter.textContent = 'Generating a reply…';
     });
     if (!streamed.answer.trim()) throw new Error('The AI provider returned an empty response. Please try again.');
-    providerLabel = streamed.provider || providerLabel;
     lastRequestData = { typedPrompt, files: filesForRequest, model: selectedModel, thinkDeeper };
     conversation.push({ role: 'assistant', content: streamed.answer });
     if (conversation.length > 20) conversation.splice(0, conversation.length - 20);
@@ -721,12 +740,7 @@ async function submitPrompt() {
     }
     if (responseBody) renderMarkdown(responseBody, streamed.answer);
     saveActiveSession();
-    promptInput.value = '';
-    promptInput.style.height = '';
-    attachedFiles.splice(0, attachedFiles.length);
-    renderAttachments();
-    updatePromptControls();
-    if (responseFooter) responseFooter.textContent = `Powered by ${providerLabel} · Chats stay in this browser`;
+    if (responseFooter) responseFooter.textContent = 'Reply complete · Chats stay in this browser';
   } catch (error) {
     const stopped = error.name === 'AbortError' && !timeoutExpired;
     const message = error.name === 'AbortError'
@@ -944,6 +958,37 @@ document.querySelectorAll('.menu-toggle').forEach((menuToggle) => {
   }));
 });
 
+function consumePendingHomePrompt() {
+  if (!chatMessages) return;
+  let payload;
+  try {
+    const serialized = sessionStorage.getItem(HOME_PROMPT_KEY);
+    if (!serialized) return;
+    sessionStorage.removeItem(HOME_PROMPT_KEY);
+    payload = JSON.parse(serialized);
+  } catch {
+    return;
+  }
+  if (!payload || typeof payload.prompt !== 'string' || (!payload.prompt.trim() && !Array.isArray(payload.files))) return;
+
+  startNewChat(true);
+  setSelectedModel(payload.model);
+  if (Boolean(payload.thinkDeeper) !== thinkDeeper) thinkButton.click();
+  promptInput.value = payload.prompt.slice(0, promptInput.maxLength);
+  let attachedCharacters = 0;
+  for (const file of (Array.isArray(payload.files) ? payload.files : []).slice(0, MAX_FILES)) {
+    if (!file || typeof file.name !== 'string' || typeof file.text !== 'string' || file.size > MAX_FILE_BYTES) continue;
+    const extension = file.name.split('.').pop().toLowerCase();
+    if (!ALLOWED_EXTENSIONS.has(extension) || attachedCharacters + file.text.length > MAX_ATTACHMENT_CHARS) continue;
+    attachedFiles.push({ name: file.name, size: file.size, text: file.text });
+    attachedCharacters += file.text.length;
+  }
+  renderAttachments();
+  updatePromptControls();
+  requestAnimationFrame(() => submitPrompt());
+}
+
 updatePromptControls();
 renderSavedChats();
 if (chatMessages && savedChats.length) loadSavedChat(savedChats[0].id);
+consumePendingHomePrompt();

@@ -4,7 +4,7 @@ A responsive AI landing page with a server-side chat endpoint. The site uses van
 
 ## AI providers
 
-Ravion prefers Gemini when `GEMINI_API` or `GEMINI_API_KEY` is set. Otherwise it uses OpenAI via `OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API`. This lets the current Vercel setup use its Gemini key instead of repeatedly calling an OpenAI project with an exhausted credit balance. The Gemini route uses the Google `generateContent` API and defaults to `gemini-3.8-flash`.
+Ravion uses Gemini first when both providers are configured, and automatically retries with OpenAI when the first provider is busy, rate-limited, unavailable, or returns a server error. If only one provider key is configured, it uses that provider. The Gemini route uses Google’s `generateContent` API and defaults to `gemini-3.8-flash`.
 
 For local development:
 
@@ -14,13 +14,13 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:4173`. Run `npm run build` for the production bundle. The browser calls `/api/chat`; provider keys remain on the server. Chat sessions are saved locally in this browser (including prompt context for attached text files), never to Ravion's server. Use the History menu to reopen or delete chats, Clear all to erase local history, or Export to download a plain-text transcript. Review your provider’s data and free-tier limits before sending sensitive content.
+Open `http://localhost:4173`. Run `npm run build` for the production bundle. The homepage prompt opens the dedicated chat and automatically sends your message there. The browser calls `/api/chat`; provider keys remain on the server. Chat sessions are saved locally in this browser (including prompt context for attached text files), never to Ravion's server. Use the History menu to reopen or delete chats, Clear all to erase local history, or Export to download a plain-text transcript. Review your provider’s data and free-tier limits before sending sensitive content.
 
 ### Environment options
 
 - `GEMINI_API` or `GEMINI_API_KEY` — Gemini key; preferred when present.
 - `RAVION_GEMINI_MODEL` — optional Gemini model override (default `gemini-3.8-flash`).
-- `RAVION_AI_PROVIDER` — optionally force `gemini` or `openai`; otherwise Gemini is preferred when configured.
+- `RAVION_AI_PROVIDER` — optionally choose the preferred first provider (`gemini` or `openai`); the other configured provider remains available as an automatic backup.
 - `OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API` — OpenAI key fallback.
 - `AI_BASE_URL` — optional OpenAI-compatible API root; defaults to `https://api.openai.com/v1`.
 - `OPENAI_MODEL` or `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, `RAVION_MODEL_ATLAS` — optional OpenAI model IDs.
@@ -30,7 +30,7 @@ Sage, Spark, and Atlas are behavior presets; the provider model can be configure
 
 ## Vercel
 
-Set `GEMINI_API` in Vercel’s shared or project environment variables for Development, Preview, and Production, then redeploy. The current project already has a shared `GEMINI_API` variable attached. The `/api/chat` serverless function is in `api/chat.js`.
+For automatic failover, configure server-side keys for both Gemini (`GEMINI_API` or `GEMINI_API_KEY`) and OpenAI (`OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API`) in Vercel for the environments you deploy. Either key works alone, but failover requires both. Keep keys in Vercel’s shared/project environment settings; never put them in browser code. The `/api/chat` serverless function is in `api/chat.js`.
 
 ## Checks
 

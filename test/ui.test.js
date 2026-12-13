@@ -58,6 +58,24 @@ test('chat provides local history, export, stop generation, and safe markdown re
   assert.doesNotMatch(script, /\.innerHTML = streamed\.answer/);
 });
 
+test('homepage submissions route into chat and show only online or offline status', () => {
+  const home = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const chat = fs.readFileSync(path.join(__dirname, '..', 'chat.html'), 'utf8');
+  const script = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const api = fs.readFileSync(path.join(__dirname, '..', 'api', 'chat.js'), 'utf8');
+  assert.match(home, /Write a prompt/);
+  assert.doesNotMatch(home, /Start for free|Get started for free/);
+  assert.match(script, /sessionStorage\.setItem\(HOME_PROMPT_KEY/);
+  assert.match(script, /window\.location\.assign\('\/chat'\)/);
+  assert.match(script, /consumePendingHomePrompt\(\)/);
+  assert.match(script, /promptInput\.value = ''/);
+  assert.match(script, /online \? 'Online' : 'Offline'/);
+  assert.doesNotMatch(script, /AI connected ·|Connected to \$\{provider\}/);
+  assert.doesNotMatch(chat, /Ravion is ready|Gemini connected/i);
+  assert.match(api, /return sendJson\(res, 200, \{ configured: online, online \}\)/);
+  assert.match(api, /retryable = \[401, 403, 408, 425, 429\]/);
+});
+
 test('homepage and chat load the shared refreshed design system', () => {
   const home = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const chat = fs.readFileSync(path.join(__dirname, '..', 'chat.html'), 'utf8');

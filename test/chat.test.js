@@ -49,7 +49,7 @@ test('health endpoint reports whether a server key is configured', async () => {
   await withEnv({ OPENAI_API_KEY: undefined, AI_API_KEY: undefined, GPT_API: undefined, GEMINI_API: undefined, GEMINI_API_KEY: undefined, RAVION_AI_PROVIDER: undefined }, async () => {
     const response = await invoke('GET');
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), { configured: false, provider: null });
+    assert.deepEqual(response.json(), { configured: false, online: false });
   });
 });
 
@@ -60,7 +60,7 @@ test('chat refuses to call a provider when no key is configured', async () => {
       messages: [{ role: 'user', content: 'Hello' }],
     });
     assert.equal(response.statusCode, 503);
-    assert.match(response.json().error, /OPENAI_API_KEY/);
+    assert.match(response.json().error, /AI is offline/);
   });
 });
 
@@ -111,6 +111,55 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
       });
       assert.equal(longResponse.statusCode, 200);
       assert.equal(sentRequest.messages.at(-1).content.length, 7000);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('Gemini rate limits automatically fall back to OpenAI', async () => {
+  await withEnv({
+    GEMINI_API: 'test-gemini-key',
+    GEMINI_API_KEY: undefined,
+    OPENAI_API_KEY: 'test-openai-key',
+    AI_API_KEY: undefined,
+    GPT_API: undefined,
+    RAVION_AI_PROVIDER: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    const attempts = [];
+    global.fetch = async (url, options) => {
+      attempts.push({ url: String(url), headers: options.headers });
+      if (attempts.length === 1) {
+        return { ok: false, status: 429, json: async () => ({ error: { code: 'RESOURCE_EXHAUSTED', message: 'Busy' } }) };
+      }
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Backup answer."}}]}\n\ndata: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'text/event-stream' },
+        body,
+      };
+    };
+    try {
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Hello' }],
+        stream: true,
+      });
+      assert.equal(response.statusCode, 200);
+      assert.match(response.writes.join(''), /Backup answer\./);
+      assert.match(response.writes.join(''), /"type":"done"/);
+      assert.equal(attempts.length, 2);
+      assert.match(attempts[0].url, /generativelanguage\.googleapis\.com/);
+      assert.equal(attempts[1].url, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(attempts[1].headers.Authorization, 'Bearer test-openai-key');
     } finally {
       global.fetch = originalFetch;
     }
@@ -265,7 +314,7 @@ test('Gemini key is preferred and uses the generateContent API safely', async ()
     };
     try {
       const health = await invoke('GET');
-      assert.deepEqual(health.json(), { configured: true, provider: 'Gemini' });
+      assert.deepEqual(health.json(), { configured: true, online: true });
       const response = await invoke('POST', {
         model: 'Sage 2.1',
         messages: [

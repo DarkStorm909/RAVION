@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>RAVION — Browser Racing Game</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0c18'/%3E%3Cpath d='M12 40h40M18 32h28M24 24h16' stroke='%23ff3d5a' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --accent: #ff3d5a;
+    --accent2: #ffb03d;
+    --panel: rgba(10, 12, 24, 0.82);
+    --text: #eef2ff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: #05060d;
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: none;
+  }
+  #game-wrap {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(120% 100% at 50% 0%, #10142a 0%, #05060d 70%);
+  }
+  canvas {
+    display: block;
+    width: min(100vw, calc(100vh * 16 / 9));
+    height: min(100vh, calc(100vw * 9 / 16));
+    border-radius: 10px;
+    box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.06);
+    background: #000;
+  }
+
+  /* ---------- HUD ---------- */
+  #hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    display: none;
+  }
+  #hud.visible { display: block; }
+  .hud-box {
+    position: absolute;
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,.12);
+    border-radius: 12px;
+    padding: 10px 16px;
+    backdrop-filter: blur(6px);
+    min-width: 132px;
+  }
+  #hud-speed { right: 18px; bottom: 18px; text-align: right; }
+  #hud-speed .val { font-size: 42px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  #hud-speed .unit { font-size: 13px; opacity: .7; letter-spacing: 2px; }
+  #hud-speed .bar { height: 6px; background: rgba(255,255,255,.15); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+  #hud-speed .bar > div { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent2), var(--accent)); }
+  #hud-score { left: 18px; top: 18px; }
+  #hud-score .label, #hud-dist .label { font-size: 11px; letter-spacing: 2px; opacity: .65; }
+  #hud-score .val { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #hud-dist { left: 18px; top: 96px; }
+  #hud-dist .val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #hud-nitro { right: 18px; bottom: 130px; min-width: 172px; }
+  #hud-nitro .label { font-size: 11px; letter-spacing: 2px; opacity: .65; display: flex; justify-content: space-between; }
+  #hud-nitro .bar { height: 10px; background: rgba(255,255,255,.15); border-radius: 5px; margin-top: 6px; overflow: hidden; }
+  #hud-nitro .bar > div { height: 100%; width: 100%; background: linear-gradient(90deg, #37c6ff, #7a5cff); }
+  #hud-nitro.active .label { color: #7ad4ff; opacity: 1; }
+  #hud-msg {
+    position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%);
+    font-size: clamp(40px, 8vw, 84px); font-weight: 900; letter-spacing: 4px;
+    text-shadow: 0 6px 30px rgba(0,0,0,.7); opacity: 0; transition: opacity .15s;
+    white-space: nowrap;
+  }
+  #hud-msg.show { opacity: 1; }
+  #hud-msg.good { color: #4dff88; }
+  #hud-msg.bad { color: var(--accent); }
+  #hud-msg.info { color: #fff; }
+
+  /* ---------- Overlays ---------- */
+  .overlay {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(4, 6, 14, .72);
+    backdrop-filter: blur(4px);
+    z-index: 10;
+    text-align: center;
+    padding: 20px;
+  }
+  .overlay.hidden { display: none; }
+  .title {
+    font-size: clamp(44px, 9vw, 96px);
+    font-weight: 900;
+    letter-spacing: 6px;
+    background: linear-gradient(180deg, #fff 20%, var(--accent2) 55%, var(--accent) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 8px 24px rgba(255,61,90,.35));
+  }
+  .subtitle { margin-top: 6px; font-size: clamp(13px, 2.4vw, 18px); letter-spacing: 4px; opacity: .8; }
+  .btn {
+    margin-top: 28px;
+    pointer-events: auto;
+    font: inherit;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #fff;
+    background: linear-gradient(135deg, var(--accent), #c81d4e);
+    border: none;
+    border-radius: 999px;
+    padding: 16px 46px;
+    cursor: pointer;
+    box-shadow: 0 12px 30px rgba(255,61,90,.4);
+    transition: transform .12s, box-shadow .12s;
+  }
+  .btn:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 18px 40px rgba(255,61,90,.55); }
+  .btn:active { transform: scale(.97); }
+  .controls-grid {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 8px 18px;
+    font-size: 14px;
+    text-align: left;
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 14px;
+    padding: 18px 24px;
+  }
+  .controls-grid kbd {
+    font-family: inherit;
+    background: rgba(255,255,255,.12);
+    border: 1px solid rgba(255,255,255,.2);
+    border-bottom-width: 3px;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .best { margin-top: 16px; font-size: 14px; letter-spacing: 2px; opacity: .85; }
+  .best b { color: var(--accent2); }
+  #final-score { font-size: clamp(30px, 6vw, 54px); font-weight: 900; margin-top: 10px; }
+  #final-stats { margin-top: 12px; font-size: 15px; line-height: 1.7; opacity: .9; }
+  #final-stats b { color: var(--accent2); }
+  #new-record {
+    display: none;
+    margin-top: 10px;
+    color: #ffd23d;
+    font-weight: 900;
+    letter-spacing: 3px;
+    animation: pulse 1s infinite alternate;
+  }
+  @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.08); } }
+
+  /* ---------- Touch controls ---------- */
+  #touch {
+    position: fixed; inset: 0;
+    display: none;
+    z-index: 5;
+    pointer-events: none;
+  }
+  body.touch #touch { display: block; }
+  .tbtn {
+    position: absolute;
+    pointer-events: auto;
+    width: 76px; height: 76px;
+    border-radius: 50%;
+    background: rgba(255,255,255,.1);
+    border: 1px solid rgba(255,255,255,.25);
+    color: #fff;
+    font-size: 30px;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(3px);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tbtn.pressed { background: rgba(255,61,90,.5); }
+  #t-left  { left: 16px;  bottom: 110px; }
+  #t-right { left: 108px; bottom: 110px; }
+  #t-gas   { right: 16px; bottom: 200px; }
+  #t-brake { right: 16px; bottom: 110px; }
+  #t-nitro { right: 108px; bottom: 110px; font-size: 15px; font-weight: 800; }
+  @media (max-width: 640px) {
+    #hud-speed .val { font-size: 30px; }
+    .hud-box { min-width: 104px; padding: 8px 12px; }
+    #hud-nitro { bottom: 96px; }
+    #hud-dist { top: 88px; }
+    .controls-grid { font-size: 12px; padding: 14px 16px; }
+  }
+</style>
+</head>
+<body>
+<div id="game-wrap"><canvas id="game" width="960" height="540"></canvas></div>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-box" id="hud-score"><div class="label">SCORE</div><div class="val" id="score-val">0</div></div>
+  <div class="hud-box" id="hud-dist"><div class="label">DISTANCE</div><div class="val" id="dist-val">0.00 km</div></div>
+  <div class="hud-box" id="hud-nitro"><div class="label"><span>NITRO</span><span>SHIFT</span></div><div class="bar"><div id="nitro-fill"></div></div></div>
+  <div class="hud-box" id="hud-speed"><div class="val" id="speed-val">0</div><div class="unit">KM/H</div><div class="bar"><div id="speed-fill"></div></div></div>
+  <div id="hud-msg"></div>
+</div>
+
+<!-- Touch controls -->
+<div id="touch">
+  <div class="tbtn" id="t-left">◀</div>
+  <div class="tbtn" id="t-right">▶</div>
+  <div class="tbtn" id="t-gas">▲</div>
+  <div class="tbtn" id="t-brake">▼</div>
+  <div class="tbtn" id="t-nitro">N₂O</div>
+</div>
+
+<!-- Start overlay -->
+<div class="overlay" id="menu">
+  <div class="title">RAVION</div>
+  <div class="subtitle">BROWSER RACING</div>
+  <button class="btn" id="btn-start">START ENGINE</button>
+  <div class="best" id="best-line">BEST SCORE: <b>0</b></div>
+  <div class="controls-grid">
+    <span><kbd>↑</kbd> / <kbd>W</kbd></span><span>Accelerate</span>
+    <span><kbd>↓</kbd> / <kbd>S</kbd></span><span>Brake / Reverse</span>
+    <span><kbd>←</kbd><kbd>→</kbd></span><span>Steer</span>
+    <span><kbd>SHIFT</kbd> / <kbd>SPACE</kbd></span><span>Nitro boost</span>
+    <span><kbd>P</kbd></span><span>Pause</span>
+    <span><kbd>M</kbd></span><span>Mute</span>
+  </div>
+</div>
+
+<!-- Game over overlay -->
+<div class="overlay hidden" id="gameover">
+  <div class="title" style="font-size: clamp(34px, 7vw, 72px);">WRECKED!</div>
+  <div id="new-record">★ NEW RECORD ★</div>
+  <div id="final-score">0</div>
+  <div id="final-stats"></div>
+  <button class="btn" id="btn-restart">RACE AGAIN</button>
+</div>
+
+<!-- Pause overlay -->
+<div class="overlay hidden" id="paused">
+  <div class="title" style="font-size: clamp(30px, 6vw, 60px);">PAUSED</div>
+  <button class="btn" id="btn-resume">RESUME</button>
+</div>
+
+<script>
+"use strict";
+/* ============================================================
+   RAVION — pseudo-3D browser racing game
+   - Segment-based road with curves & hills (OutRun style)
+   - Traffic cars, nitro boost, near-miss scoring
+   - Canvas 2D rendering, Web Audio engine sound
+   ============================================================ */
+
+// ---------- Canvas ----------
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W = canvas.width, H = canvas.height;
+
+function fitCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const cssW = rect.width || 960, cssH = rect.height || 540;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const scale = Math.min(dpr, 1920 / Math.max(1, cssW));
+  W = Math.max(320, Math.round(cssW * scale));
+  H = Math.max(180, Math.round(cssH * scale));
+  canvas.width = W;
+  canvas.height = H;
+}
+
+// ---------- Tuning ----------
+const SEG_LEN      = 200;                  // road segment length (world units)
+const RUMBLE       = 3;                    // segments per colour band
+const LANES        = 3;
+const ROAD_W       = 2600;                 // road half-width (world units)
+const CAM_H        = 1050;                 // camera height
+const DRAW_DIST    = 340;                  // segments drawn ahead
+const FOV          = 100;                  // horizontal field of view (deg)
+const CAM_DEPTH    = 1 / Math.tan((FOV / 2) * Math.PI / 180);
+const PLAYER_Z     = CAM_H * CAM_DEPTH;    // camera -> player distance
+const CENTRIFUGAL  = 0.18;                 // outward push in curves
+
+const MAX_SPEED    = SEG_LEN * 44;         // ≈ 176 km/h; closing speed leaves room to react
+const NITRO_MAX    = MAX_SPEED * 1.55;
+const ACCEL        = MAX_SPEED / 4.2;
+const BRAKE        = -MAX_SPEED * 1.1;
+const DECEL        = -MAX_SPEED / 6;
+const NITRO_ACCEL  = MAX_SPEED * 0.55;
+const NITRO_DRAIN  = 0.34;                 // per second
+const NITRO_REGEN  = 0.09;                 // per second
+const OFFROAD_DECEL= -MAX_SPEED / 1.2;
+const OFFROAD_MAX  = MAX_SPEED / 2.2;
+const STEER        = 2.0;                  // steering rate at full speed
+
+const KM_PER_UNIT  = 240 / 3600 / MAX_SPEED; // 1 km in world units = 1/KM_PER_UNIT
+const UNITS_PER_KM = 1 / KM_PER_UNIT;        // ≈ 180 000
+const CAR_SCALE    = 0.22;              // car width as a fraction of road half-width
+// two cars are side-by-side when their centre gap < CAR_SCALE*2; subtract a
+// little forgiveness so grazing the paintwork doesn't end the run
+const CAR_HALF_W   = CAR_SCALE - 0.05;
+const CAR_NEAR_CUT = CAM_H * CAM_DEPTH * 3.0;  // traffic nearer than this is behind the bumper
+const REAR_CULL    = SEG_LEN * 22;      // recycle cars further behind than this
+const AHEAD_MIN    = SEG_LEN * 85;      // respawn no closer than this ahead
+const AHEAD_SPAN   = SEG_LEN * 160;      // ...up to this much further
+const LANE_STEP    = 2 / LANES;              // 3 lanes -> ±0.667
+
+// ---------- Colours ----------
+const COLORS = {
+  light: { road: "#6b6f79", grass: "#3fa84c", rumble: "#f2f2f2", lane: "#f5f5f5" },
+  dark:  { road: "#666a75", grass: "#39a145", rumble: "#e02b4d", lane: null },
+};
+const SKY_TOP = "#2b4f90", SKY_BOT = "#c4e4ff";
+const FOG_COLOR = "#c4e4ff";
+
+// ---------- Utils ----------
+const easeIn    = (a, b, p) => a + (b - a) * p * p;
+const easeInOut = (a, b, p) => a + (b - a) * (-Math.cos(p * Math.PI) / 2 + 0.5);
+const clamp     = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// ---------- Track ----------
+let segments = [];
+let trackLength = 0;
+
+function lastY() { return segments.length ? segments[segments.length - 1].p2.world.y : 0; }
+
+function addSegment(curve, y) {
+  const n = segments.length;
+  segments.push({
+    index: n,
+    curve,
+    sprites: [],
+    cars: [],
+    p1: { world: { x: 0, y: lastY(), z: n * SEG_LEN }, camera: {}, screen: {} },
+    p2: { world: { x: 0, y, z: (n + 1) * SEG_LEN }, camera: {}, screen: {} },
+    color: Math.floor(n / RUMBLE) % 2 ? COLORS.dark : COLORS.light,
+  });
+}
+
+function addRoad(enter, hold, leave, curve, dy) {
+  const startY = lastY();
+  const endY = startY + dy * SEG_LEN;
+  const total = enter + hold + leave;
+  for (let n = 0; n < enter; n++) addSegment(easeIn(0, curve, n / enter), easeInOut(startY, endY, n / total));
+  for (let n = 0; n < hold; n++)  addSegment(curve,                     easeInOut(startY, endY, (enter + n) / total));
+  for (let n = 0; n < leave; n++) addSegment(easeInOut(curve, 0, n / leave), easeInOut(startY, endY, (enter + hold + n) / total));
+}
+
+function buildTrack() {
+  segments = [];
+  addRoad(25, 25, 25,  0,   0);   // start straight
+  addRoad(28, 28, 28,  2,  10);
+  addRoad(28, 28, 28, -3,  20);
+  addRoad(20, 20, 20,  0, -15);
+  addRoad(34, 34, 34,  4,  25);
+  addRoad(28, 28, 28, -2, -10);
+  addRoad(24, 24, 24,  5,  15);
+  addRoad(32, 32, 32, -4,  30);
+  addRoad(20, 20, 20,  0, -25);
+  addRoad(28, 28, 28,  3,  10);
+  addRoad(28, 28, 28, -5, -20);
+  addRoad(24, 24, 24,  2,  35);
+  addRoad(34, 34, 34, -3, -15);
+  addRoad(28, 28, 28,  4,  20);
+  addRoad(24, 24, 24, -2, -30);
+  addRoad(28, 28, 28,  0,  10);
+  addRoad(32, 32, 32, -4,  25);
+  addRoad(24, 24, 24,  3, -10);
+  addRoad(28, 28, 28, -5,  15);
+  addRoad(22, 22, 22,  0,   0);   // closing straight
+
+  // level the loop so the start and end heights match
+  const dy = lastY();
+  for (const s of segments) { s.p1.world.y -= dy; s.p2.world.y -= dy; }
+
+  // roadside decoration (trees / signs) at pseudo-random spots
+  for (let i = 10; i < segments.length - 10; i++) {
+    const r = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+    const side = i % 2 === 0 ? 1 : -1;
+    if (Math.abs(r) < 0.30) {
+      segments[i].sprites.push({
+        offset: side * (1.35 + Math.abs(r) * 0.9),
+        type: Math.abs(r) < 0.15 ? "sign" : "tree",
+        seed: Math.abs(Math.sin(i * 7.7)),
+      });
+    } else if (Math.abs(r) < 0.36) {
+      segments[i].sprites.push({ offset: side * 1.22, type: "post", seed: 0 });
+    }
+  }
+
+  trackLength = segments.length * SEG_LEN;
+}
+
+function findSegment(z) {
+  return segments[Math.floor(((z % trackLength) + trackLength) % trackLength / SEG_LEN)];
+}
+
+// ---------- Traffic ----------
+const CAR_COLORS = ["#e74c3c", "#3498db", "#f1c40f", "#9b59b6", "#1abc9c", "#e67e22", "#ecf0f1", "#2ecc71", "#ff6b81"];
+let cars = [];
+
+function resetCars() {
+  cars = [];
+  const count = 22;
+  for (let i = 0; i < count; i++) {
+    const lane = Math.floor(Math.random() * LANES) - 1; // -1, 0, 1
+    cars.push({
+      offset: i % 9 === 0
+        ? (i % 2 ? 1 : -1) * (0.88 + Math.random() * 0.3)
+        : lane * LANE_STEP + (Math.random() - 0.5) * 0.08,
+      // spread the field through a wide band ahead of the player, with jitter,
+      // so the road is busy without cars stacking into a single wall
+      z: (i / count) * (SEG_LEN * 1050) + Math.random() * SEG_LEN * 6,
+      speed: MAX_SPEED * (0.42 + Math.random() * 0.26),
+      color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
+      prevD: null,
+      passed: false,
+    });
+  }
+}
+
+function updateTraffic(dt) {
+  for (const s of segments) s.cars.length = 0;
+  const pz = position + PLAYER_Z;
+  for (const car of cars) {
+    car.z += car.speed * dt;
+    if (car.z >= trackLength) car.z -= trackLength;
+    if (car.z < 0) car.z += trackLength;
+
+    let d = car.z - pz;
+    if (d > trackLength * 0.5) d -= trackLength;
+    else if (d < -trackLength * 0.5) d += trackLength;
+    car.relD = d;
+
+    // recycle: anything that has fallen well behind is re-spawned far ahead,
+    // so there is always traffic to catch (OutRun style)
+    if (d < -REAR_CULL && !car.fresh) {
+      car.z = (pz + AHEAD_MIN + Math.random() * AHEAD_SPAN + trackLength) % trackLength;
+      // respawns can appear anywhere on the tarmac, including the shoulders
+      const lanePick = Math.random();
+      car.offset = lanePick < 0.72
+        ? (Math.floor(Math.random() * LANES) - 1) * LANE_STEP + (Math.random() - 0.5) * 0.10
+        : (Math.random() < 0.5 ? -1 : 1) * (0.85 + Math.random() * 0.62);
+      car.speed = MAX_SPEED * (0.42 + Math.random() * 0.26);
+      car.color = CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+      car.prevD = null;
+      car.passed = false;
+      let nd = car.z - pz;
+      if (nd < -trackLength * 0.5) nd += trackLength;
+      car.relD = nd;
+    }
+    findSegment(car.z).cars.push(car);
+  }
+}
+
+// ---------- Game state ----------
+const STATE = { MENU: 0, COUNTDOWN: 1, RACING: 2, CRASHED: 3, PAUSED: 4, GAMEOVER: 5 };
+let state = STATE.MENU;
+let position = 0;
+let playerX = 0;
+let speed = 0;
+let topSpeed = 0;
+let score = 0;
+let distance = 0;
+let nitro = 1;
+let nitroActive = false;
+let shake = 0;
+let countdownT = 0;
+let crashT = 0;
+const CRASH_DUR = 1.6;
+let bestScore = parseInt(localStorage.getItem("ravion_best") || "0", 10) || 0;
+let muted = false;
+let nearMissLock = 0;
+let graceT = 0;              // brief invulnerability at race start
+
+// ---------- Input ----------
+const keys = { left: false, right: false, up: false, down: false, nitro: false };
+const KEYMAP = {
+  ArrowLeft: "left", KeyA: "left",
+  ArrowRight: "right", KeyD: "right",
+  ArrowUp: "up", KeyW: "up",
+  ArrowDown: "down", KeyS: "down",
+  ShiftLeft: "nitro", ShiftRight: "nitro", Space: "nitro",
+};
+
+window.addEventListener("keydown", (e) => {
+  const k = KEYMAP[e.code];
+  if (k) { keys[k] = true; e.preventDefault(); }
+  if (e.code === "KeyP" || e.code === "Escape") togglePause();
+  if (e.code === "KeyM") toggleMute();
+  if (e.code === "Enter") {
+    if (state === STATE.MENU || state === STATE.CRASHED) startRace();
+    else if (state === STATE.PAUSED) togglePause();
+  }
+});
+window.addEventListener("keyup", (e) => {
+  const k = KEYMAP[e.code];
+  if (k) { keys[k] = false; e.preventDefault(); }
+});
+window.addEventListener("blur", () => {
+  keys.left = keys.right = keys.up = keys.down = keys.nitro = false;
+  if (state === STATE.RACING) togglePause();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state === STATE.RACING) togglePause();
+});
+
+// Touch controls
+if ("ontouchstart" in window) document.body.classList.add("touch");
+function bindTouch(id, key) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const on  = (e) => { e.preventDefault(); keys[key] = true;  el.classList.add("pressed"); };
+  const off = (e) => { e.preventDefault(); keys[key] = false; el.classList.remove("pressed"); };
+  el.addEventListener("touchstart", on,  { passive: false });
+  el.addEventListener("touchend", off,   { passive: false });
+  el.addEventListener("touchcancel", off,{ passive: false });
+  el.addEventListener("mousedown", on);
+  el.addEventListener("mouseup", off);
+  el.addEventListener("mouseleave", off);
+}
+bindTouch("t-left", "left");  bindTouch("t-right", "right");
+bindTouch("t-gas", "up");     bindTouch("t-brake", "down");
+bindTouch("t-nitro", "nitro");
+
+// ---------- Audio ----------
+let audioCtx = null, engA = null, engB = null, engGain = null;
+function initAudio() {
+  if (audioCtx) {
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return;
+  }
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    engA = audioCtx.createOscillator();
+    engB = audioCtx.createOscillator();
+    engGain = audioCtx.createGain();
+    engGain.gain.value = 0;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 900;
+    engA.type = "sawtooth";
+    engB.type = "square";
+    engA.connect(filter); engB.connect(filter);
+    filter.connect(engGain); engGain.connect(audioCtx.destination);
+    engA.start(); engB.start();
+  } catch (err) { audioCtx = null; }
+}
+function updateAudio() {
+  if (!audioCtx || !engA) return;
+  const running = (state === STATE.RACING || state === STATE.COUNTDOWN) && !muted;
+  const ratio = speed / MAX_SPEED;
+  const f = 55 + ratio * 230 + (nitroActive ? 45 : 0);
+  engA.frequency.setTargetAtTime(f, audioCtx.currentTime, 0.05);
+  engB.frequency.setTargetAtTime(f * 0.5 + 2, audioCtx.currentTime, 0.05);
+  engGain.gain.setTargetAtTime(running ? 0.045 + ratio * 0.055 : 0, audioCtx.currentTime, 0.08);
+}
+function beep(freq, dur, type = "square", vol = 0.12) {
+  if (!audioCtx || muted) return;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime + dur);
+}
+function crashSound() {
+  if (!audioCtx || muted) return;
+  const dur = 0.55;
+  const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 1.5;
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  const g = audioCtx.createGain(); g.gain.value = 0.5;
+  const f = audioCtx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1400;
+  src.connect(f); f.connect(g); g.connect(audioCtx.destination);
+  src.start();
+}
+function toggleMute() {
+  muted = !muted;
+  showMsg(muted ? "MUTED" : "SOUND ON", "info", 900);
+}
+
+// ---------- HUD ----------
+const $ = (id) => document.getElementById(id);
+const hudEl = $("hud"), msgEl = $("hud-msg");
+let msgTimer = null;
+function showMsg(text, cls = "info", ms = 1200) {
+  msgEl.textContent = text;
+  msgEl.className = "show " + cls;
+  clearTimeout(msgTimer);
+  msgTimer = setTimeout(() => { msgEl.className = ""; }, ms);
+}
+function updateHUD() {
+  $("speed-val").textContent = Math.round((speed / MAX_SPEED) * 240);
+  $("speed-fill").style.width = Math.min(100, (speed / NITRO_MAX) * 100) + "%";
+  $("score-val").textContent = Math.floor(score).toLocaleString();
+  $("dist-val").textContent = (distance / UNITS_PER_KM).toFixed(2) + " km";
+  $("nitro-fill").style.width = (nitro * 100) + "%";
+  $("hud-nitro").classList.toggle("active", nitroActive);
+}
+
+// ---------- Flow ----------
+function startRace() {
+  initAudio();
+  buildTrack();
+  resetCars();
+  position = 0;
+  playerX = 0;
+  speed = 0;
+  topSpeed = 0;
+  score = 0;
+  distance = 0;
+  nitro = 1;
+  nitroActive = false;
+  shake = 0;
+  countdownT = 3.2;
+  nearMissLock = 0;
+  graceT = 2.0;
+  state = STATE.COUNTDOWN;
+  $("menu").classList.add("hidden");
+  $("gameover").classList.add("hidden");
+  $("paused").classList.add("hidden");
+  hudEl.classList.add("visible");
+  showMsg("READY", "info", 900);
+  beep(440, 0.12, "square", 0.08);
+}
+
+function crash() {
+  state = STATE.CRASHED;
+  crashT = CRASH_DUR;
+  shake = 24;
+  speed = 0;
+  nitroActive = false;
+  crashSound();
+  showMsg("CRASH!", "bad", 1300);
+  // push the car we hit forward a few metres so it doesn't get drawn as a
+  // giant foreground blob during the wreck animation
+  const pz = position + PLAYER_Z;
+  for (const car of cars) {
+    if (Math.abs(car.relD || 0) < SEG_LEN * 2.2) {
+      car.z = (car.z + SEG_LEN * 7) % trackLength;
+      car.prevD = null;
+    }
+  }
+  updateTraffic(0);
+}
+
+function finishCrash() {
+  const final = Math.floor(score);
+  const isRecord = final > bestScore;
+  if (isRecord) {
+    bestScore = final;
+    try { localStorage.setItem("ravion_best", String(bestScore)); } catch (err) {}
+  }
+  $("final-score").textContent = final.toLocaleString() + " pts";
+  $("final-stats").innerHTML =
+    "Distance: <b>" + (distance / UNITS_PER_KM).toFixed(2) + " km</b><br>" +
+    "Top speed: <b>" + Math.round((topSpeed / MAX_SPEED) * 240) + " km/h</b><br>" +
+    "Best score: <b>" + bestScore.toLocaleString() + "</b>";
+  $("new-record").style.display = isRecord ? "block" : "none";
+  $("gameover").classList.remove("hidden");
+  hudEl.classList.remove("visible");
+}
+
+function togglePause() {
+  if (state === STATE.RACING || state === STATE.COUNTDOWN) {
+    state = STATE.PAUSED;
+    $("paused").classList.remove("hidden");
+  } else if (state === STATE.PAUSED) {
+    state = STATE.RACING;
+    $("paused").classList.add("hidden");
+    lastTime = performance.now();
+  }
+}
+
+$("btn-start").addEventListener("click", startRace);
+$("btn-restart").addEventListener("click", startRace);
+$("btn-resume").addEventListener("click", togglePause);
+$("best-line").innerHTML = "BEST SCORE: <b>" + bestScore.toLocaleString() + "</b>";
+
+// ---------- Update ----------
+function update(dt) {
+  if (state === STATE.COUNTDOWN) {
+    updateTraffic(dt);
+    const prev = Math.ceil(countdownT);
+    countdownT -= dt;
+    const now = Math.ceil(countdownT);
+    if (now !== prev && now > 0) { showMsg(String(now), "info", 700); beep(440, 0.12); }
+    if (countdownT <= 0) {
+      state = STATE.RACING;
+      showMsg("GO!", "good", 900);
+      beep(880, 0.35, "square", 0.15);
+    }
+    return;
+  }
+
+  if (state === STATE.CRASHED) {
+    crashT -= dt;
+    shake = Math.max(0, shake - dt * 26);
+    // momentum: the wreck slides forward and decelerates
+    if (speed > 0) {
+      speed = Math.max(0, speed - MAX_SPEED * 1.6 * dt);
+      position = (position + speed * dt) % trackLength;
+      updateTraffic(dt);
+    }
+    if (crashT <= 0) { state = STATE.GAMEOVER; finishCrash(); }
+    return;
+  }
+
+  if (state !== STATE.RACING) return;
+
+  const playerSegment = findSegment(position + PLAYER_Z);
+  const speedPct = speed / MAX_SPEED;
+
+  // steering + centrifugal drift
+  const dx = dt * STEER * (0.35 + 0.65 * speedPct);
+  if (keys.left)  playerX -= dx;
+  if (keys.right) playerX += dx;
+  playerX -= dx * speedPct * playerSegment.curve * CENTRIFUGAL;
+
+  // nitro
+  nitroActive = keys.nitro && nitro > 0.02 && keys.up;
+  nitro = nitroActive
+    ? Math.max(0, nitro - NITRO_DRAIN * dt)
+    : Math.min(1, nitro + NITRO_REGEN * dt);
+
+  // throttle / brake (countdown may rev the engine, but the car stays put)
+  if (state === STATE.COUNTDOWN) {
+    speed = 0;
+  } else if (keys.up)  speed += (nitroActive ? NITRO_ACCEL : ACCEL) * dt;
+  else if (keys.down)  speed += BRAKE * dt;
+  else                 speed += DECEL * dt;
+
+  // off-road drag
+  const offroad = Math.abs(playerX) > 1.02;
+  if (offroad && speed > OFFROAD_MAX) {
+    speed += OFFROAD_DECEL * dt;
+    shake = Math.max(shake, 2.2 + Math.random() * 1.5);
+  }
+  if (!offroad) shake = Math.max(0, shake - dt * 20);
+
+  speed = clamp(speed, 0, NITRO_MAX);
+  if (!nitroActive && speed > MAX_SPEED) speed = Math.max(MAX_SPEED, speed - MAX_SPEED * 0.55 * dt);
+  if (speed > topSpeed) topSpeed = speed;
+
+  // advance
+  position = (position + speed * dt) % trackLength;
+  distance += speed * dt;
+  score += (speed / MAX_SPEED) * dt * 90 * (nitroActive ? 2 : 1);
+
+  // traffic + collisions
+  updateTraffic(dt);
+  if (graceT > 0) { graceT -= dt; }
+  const CAR_LEN = SEG_LEN * 0.9;
+  for (const car of cars) {
+    if (car.prevD === null) { car.prevD = car.relD; continue; }
+    const dxAbs = Math.abs(playerX - car.offset);
+    // swept test: crash only if the car was ahead of us and we are now level with
+    // / past it (catches even very fast frame-to-frame movement), plus plain
+    // proximity when the car is just ahead. Cars behind us never cause a crash.
+    if (graceT <= 0 && dxAbs < CAR_HALF_W * 2 && car.prevD > 0 && car.relD < CAR_LEN) {
+      crash();
+      return;
+    }
+    if (car.prevD > 0 && car.relD <= 0) {  // just overtook this car
+      if (dxAbs < 1.05) {
+        score += 200;
+        if (nearMissLock <= 0) {
+          nearMissLock = 0.45;
+          showMsg("NEAR MISS +200", "good", 650);
+          beep(1250, 0.07, "sine", 0.1);
+        }
+      } else {
+        score += 50;
+      }
+    }
+    car.prevD = car.relD;
+  }
+  if (nearMissLock > 0) nearMissLock -= dt;
+
+  playerX = clamp(playerX, -2.2, 2.2);
+}
+
+// ---------- Projection & sprites ----------
+function project(p, camX, camY, camZ) {
+  p.camera.x = p.world.x - camX;
+  p.camera.y = p.world.y - camY;
+  p.camera.z = p.world.z - camZ;
+  p.screen.scale = CAM_DEPTH / p.camera.z;
+  p.screen.x = W / 2 + (p.screen.scale * p.camera.x * W / 2);
+  p.screen.y = H / 2 - (p.screen.scale * p.camera.y * H / 2);
+  p.screen.w = p.screen.scale * ROAD_W * W / 2;
+}
+
+function roundRect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = clamp((n >> 16) + amt, 0, 255);
+  const g = clamp(((n >> 8) & 0xff) + amt, 0, 255);
+  const b = clamp((n & 0xff) + amt, 0, 255);
+  return "#" + ((r << 16) | (g << 8) | b).toString(16).padStart(6, "0");
+}
+
+function drawCar(x, y, w, color, opts) {
+  // (x, y) = bottom centre of the car, w = car width in px
+  opts = opts || {};
+  if (w < 2) return;
+  const h = w * 0.55;
+  ctx.save();
+  ctx.translate(x, y);
+
+  // shadow
+  ctx.fillStyle = "rgba(0,0,0,0.32)";
+  ctx.beginPath();
+  ctx.ellipse(0, -h * 0.03, w * 0.52, h * 0.10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // wheels
+  ctx.fillStyle = "#181818";
+  ctx.fillRect(-w * 0.53, -h * 0.32, w * 0.17, h * 0.32);
+  ctx.fillRect( w * 0.36, -h * 0.32, w * 0.17, h * 0.32);
+
+  // body
+  const body = ctx.createLinearGradient(0, -h * 0.7, 0, 0);
+  body.addColorStop(0, shade(color, 25));
+  body.addColorStop(0.55, color);
+  body.addColorStop(1, shade(color, -55));
+  ctx.fillStyle = body;
+  roundRect(-w * 0.5, -h * 0.64, w, h * 0.64, w * 0.09);
+  ctx.fill();
+
+  // rear window
+  ctx.fillStyle = "rgba(18,26,46,0.92)";
+  roundRect(-w * 0.33, -h * 0.95, w * 0.66, h * 0.34, w * 0.09);
+  ctx.fill();
+
+  // roof / spoiler
+  ctx.fillStyle = shade(color, -62);
+  ctx.fillRect(-w * 0.51, -h * 0.90, w * 1.02, h * 0.075);
+  ctx.fillRect(-w * 0.40, -h * 0.84, w * 0.06, h * 0.20);
+  ctx.fillRect( w * 0.34, -h * 0.84, w * 0.06, h * 0.20);
+
+  // tail lights
+  const braking = !!opts.brake;
+  ctx.fillStyle = braking ? "#ff2444" : "#a5142c";
+  if (braking) { ctx.shadowColor = "#ff2444"; ctx.shadowBlur = w * 0.14; }
+  ctx.fillRect(-w * 0.45, -h * 0.52, w * 0.25, h * 0.10);
+  ctx.fillRect( w * 0.20, -h * 0.52, w * 0.25, h * 0.10);
+  ctx.shadowBlur = 0;
+
+  // bumper + plate
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.fillRect(-w * 0.5, -h * 0.17, w, h * 0.17);
+  ctx.fillStyle = "#f2f2f2";
+  ctx.fillRect(-w * 0.12, -h * 0.31, w * 0.24, h * 0.12);
+
+  // nitro flames
+  if (opts.nitro) {
+    const fl = h * (0.30 + Math.random() * 0.28);
+    const fg = ctx.createLinearGradient(0, 0, 0, fl);
+    fg.addColorStop(0, "rgba(190,240,255,0.95)");
+    fg.addColorStop(0.45, "rgba(80,160,255,0.72)");
+    fg.addColorStop(1, "rgba(80,140,255,0)");
+    ctx.fillStyle = fg;
+    for (const sx of [-0.26, 0.26]) {
+      ctx.beginPath();
+      ctx.moveTo(w * (sx - 0.07), 0);
+      ctx.lineTo(w * (sx + 0.07), 0);
+      ctx.lineTo(w * sx, fl);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawTree(x, y, w, h, seed) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = "#6b4a2b";
+  ctx.fillRect(-w * 0.06, -h * 0.28, w * 0.12, h * 0.28);
+  const g = ctx.createLinearGradient(0, -h, 0, 0);
+  g.addColorStop(0, "#2f9c46");
+  g.addColorStop(1, "#166b28");
+  ctx.fillStyle = g;
+  for (let i = 0; i < 3; i++) {
+    const cw = w * (0.58 - i * 0.14);
+    const cy = -h * (0.24 + i * 0.24);
+    ctx.beginPath();
+    ctx.moveTo(0, cy - h * 0.34);
+    ctx.lineTo(-cw / 2, cy);
+    ctx.lineTo(cw / 2, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawSign(x, y, w, h, seed) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = "#8a8f9a";
+  ctx.fillRect(-w * 0.025, -h * 0.34, w * 0.05, h * 0.34);
+  ctx.fillStyle = seed > 0.5 ? "#e63946" : "#1d5fd6";
+  ctx.fillRect(-w * 0.22, -h * 0.66, w * 0.44, h * 0.32);
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillRect(-w * 0.14, -h * 0.55, w * 0.28, h * 0.045);
+  ctx.fillRect(-w * 0.14, -h * 0.46, w * 0.20, h * 0.045);
+  ctx.restore();
+}
+
+// ---------- Rendering ----------
+function renderSegment(s1, s2, color) {
+  const { x: x1, y: y1, w: w1 } = s1;
+  const { x: x2, y: y2, w: w2 } = s2;
+  const r1 = w1 / 6, r2 = w2 / 6;
+  const l1 = w1 / 36, l2 = w2 / 36;
+
+  // grass (segments overlap by 1px; light bands paint last so they cleanly
+  // cover the dark band's overlap — kills horizontal seam lines)
+  ctx.fillStyle = color.grass;
+  ctx.fillRect(0, y2, W, y1 - y2 + 1);
+
+  // rumble strips
+  ctx.fillStyle = color.rumble;
+  ctx.beginPath();
+  ctx.moveTo(x1 - w1 - r1, y1); ctx.lineTo(x1 - w1, y1);
+  ctx.lineTo(x2 - w2, y2);      ctx.lineTo(x2 - w2 - r2, y2);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(x1 + w1 + r1, y1); ctx.lineTo(x1 + w1, y1);
+  ctx.lineTo(x2 + w2, y2);      ctx.lineTo(x2 + w2 + r2, y2);
+  ctx.closePath(); ctx.fill();
+
+  // road (1px vertical overshoot hides sliver gaps between bands)
+  ctx.fillStyle = color.road;
+  ctx.beginPath();
+  ctx.moveTo(x1 - w1, y1 + 1); ctx.lineTo(x1 + w1, y1 + 1);
+  ctx.lineTo(x2 + w2, y2 - 1); ctx.lineTo(x2 - w2, y2 - 1);
+  ctx.closePath(); ctx.fill();
+
+  // lane markers (only on light bands = dashed effect)
+  if (color.lane && w1 > 4) {
+    ctx.fillStyle = color.lane;
+    for (let lane = -1; lane <= 1; lane += 2) {
+      const lx1 = x1 + (w1 * 2 * lane) / LANES;
+      const lx2 = x2 + (w2 * 2 * lane) / LANES;
+      ctx.beginPath();
+      ctx.moveTo(lx1 - l1 / 2, y1); ctx.lineTo(lx1 + l1 / 2, y1);
+      ctx.lineTo(lx2 + l2 / 2, y2); ctx.lineTo(lx2 - l2 / 2, y2);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+}
+
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H * 0.62);
+  g.addColorStop(0, SKY_TOP);
+  g.addColorStop(0.72, SKY_BOT);
+  g.addColorStop(1, FOG_COLOR);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H * 0.62);
+
+  // sun
+  const sunG = ctx.createRadialGradient(W * 0.76, H * 0.17, 0, W * 0.76, H * 0.17, H * 0.16);
+  sunG.addColorStop(0, "rgba(255,246,205,0.95)");
+  sunG.addColorStop(0.35, "rgba(255,232,160,0.55)");
+  sunG.addColorStop(1, "rgba(255,232,160,0)");
+  ctx.fillStyle = sunG;
+  ctx.beginPath(); ctx.arc(W * 0.76, H * 0.17, H * 0.16, 0, Math.PI * 2); ctx.fill();
+
+  // far mountains
+  const off = (playerX * 46) % (W * 0.5);
+  ctx.fillStyle = "#5d7cb6";
+  ctx.beginPath();
+  ctx.moveTo(-W * 0.02, H * 0.565);
+  for (let x = -W * 0.5; x <= W * 1.5; x += W * 0.07) {
+    const hh = H * (0.09 + 0.075 * Math.abs(Math.sin((x + off) * 0.0042)));
+    ctx.lineTo(x, H * 0.565 - hh);
+  }
+  ctx.lineTo(W * 1.02, H * 0.565);
+  ctx.closePath(); ctx.fill();
+
+  // near hills
+  const off2 = (playerX * 96) % (W * 0.4);
+  ctx.fillStyle = "#3f8347";
+  ctx.beginPath();
+  ctx.moveTo(-W * 0.02, H * 0.565);
+  for (let x = -W * 0.4; x <= W * 1.4; x += W * 0.05) {
+    const hh = H * (0.045 + 0.05 * Math.abs(Math.cos((x + off2) * 0.0058)));
+    ctx.lineTo(x, H * 0.565 - hh);
+  }
+  ctx.lineTo(W * 1.02, H * 0.565);
+  ctx.closePath(); ctx.fill();
+}
+
+function render() {
+  drawSky();
+
+  const baseSegment = findSegment(position);
+  const basePct = (position % SEG_LEN) / SEG_LEN;
+  const playerSegment = findSegment(position + PLAYER_Z);
+  const playerPct = ((position + PLAYER_Z) % SEG_LEN) / SEG_LEN;
+  const playerY = playerSegment.p1.world.y + (playerSegment.p2.world.y - playerSegment.p1.world.y) * playerPct;
+
+  const shX = shake ? (Math.random() - 0.5) * shake : 0;
+  const shY = shake ? (Math.random() - 0.5) * shake * 0.6 : 0;
+
+  let maxY = H;
+  let x = 0;
+  let dx = -(baseSegment.curve * basePct);
+  const camXbase = playerX * ROAD_W;
+  const camY = playerY + CAM_H;
+
+  for (let n = 0; n < DRAW_DIST; n++) {
+    const seg = segments[(baseSegment.index + n) % segments.length];
+    const looped = seg.index < baseSegment.index;
+    const camZ = position - (looped ? trackLength : 0);
+    const fog = Math.exp(-0.000013 * n * n * 4);
+
+    project(seg.p1, camXbase - x + shX, camY + shY, camZ);
+    project(seg.p2, camXbase - x - dx + shX, camY + shY, camZ);
+
+    x += dx;
+    dx += seg.curve;
+
+    if (seg.p1.camera.z <= CAM_DEPTH || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxY) { seg.visible = false; continue; }
+    seg.visible = true;
+
+    renderSegment(seg.p1.screen, seg.p2.screen, seg.color);
+    maxY = seg.p2.screen.y;
+
+    // fog blend
+    if (fog < 0.98) {
+      ctx.globalAlpha = (1 - fog) * 0.9;
+      ctx.fillStyle = FOG_COLOR;
+      ctx.fillRect(0, seg.p2.screen.y, W, seg.p1.screen.y - seg.p2.screen.y + 1);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---- roadside sprites (far to near, only unoccluded segments) ----
+  for (let n = DRAW_DIST - 1; n >= 1; n--) {
+    const seg = segments[(baseSegment.index + n) % segments.length];
+    if (!seg.visible || !seg.sprites.length || seg.p1.screen.w < 3) continue;
+    const fog = Math.exp(-0.000013 * n * n * 4);
+    const hw = seg.p1.screen.w;
+    const sy = seg.p1.screen.y;
+    for (const sp of seg.sprites) {
+      const sx = seg.p1.screen.x + hw * sp.offset;
+      ctx.globalAlpha = fog;
+      if (sp.type === "tree") {
+        const hh = hw * 0.95, ww = hw * 0.34;
+        if (hh > 5) drawTree(sx, sy, ww, hh, sp.seed);
+      } else if (sp.type === "sign") {
+        const hh = hw * 0.42, ww = hw * 0.24;
+        if (hh > 4) drawSign(sx, sy, ww, hh, sp.seed);
+      } else {
+        const hh = hw * 0.20, ww = hw * 0.05;
+        if (hh > 3) {
+          ctx.fillStyle = "#dfe4ec";
+          ctx.fillRect(sx - ww / 2, sy - hh, ww, hh);
+          ctx.fillStyle = "#e02b4d";
+          ctx.fillRect(sx - ww / 2, sy - hh * 0.8, ww, hh * 0.22);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---- traffic (far to near, only unoccluded segments) ----
+  for (let n = DRAW_DIST - 1; n >= 1; n--) {
+    const seg = segments[(baseSegment.index + n) % segments.length];
+    if (!seg.visible || !seg.cars.length) continue;
+    // skip everything nearer than the player's own bumper, otherwise cars that
+    // are "behind" the player get drawn as giant foreground blobs
+    if (seg.p1.camera.z < CAR_NEAR_CUT || seg.p1.screen.scale <= 0) continue;
+    const fog = Math.exp(-0.000013 * n * n * 4);
+    if (fog < 0.08) continue;
+    const cw = seg.p1.screen.w * CAR_SCALE;
+    if (cw < 3) continue;
+    ctx.globalAlpha = fog;
+    for (const car of seg.cars) {
+      const cx = seg.p1.screen.x + seg.p1.screen.w * car.offset;
+      drawCar(cx, seg.p1.screen.y, cw, car.color, {});
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---- player car ----
+  const bounce = Math.sin(performance.now() * 0.021) * (speed / MAX_SPEED) * H * 0.004;
+  const steerIn = (keys.left ? -1 : 0) + (keys.right ? 1 : 0);
+  const tilt = steerIn * 0.028 * (0.3 + 0.7 * speed / MAX_SPEED);
+  let spin = 0, lift = 0;
+  if (state === STATE.CRASHED) {
+    const k = clamp((CRASH_DUR - crashT) / CRASH_DUR, 0, 1);
+    spin = k * Math.PI * 2.4;                 // barrel roll
+    lift = -Math.sin(k * Math.PI) * H * 0.13; // hop off the ground
+  }
+  // sized to sit naturally in one lane (road would be 2*roadWAtPlayer px wide)
+  const roadWAtPlayer = (CAM_DEPTH / PLAYER_Z) * ROAD_W * (W / 2);
+  const pw = roadWAtPlayer * CAR_SCALE;
+  ctx.save();
+  ctx.translate(W / 2 + steerIn * W * 0.006, H + bounce + lift);
+  ctx.rotate(tilt + spin);
+  drawCar(0, 0, pw, "#ff3d5a", { brake: keys.down, nitro: nitroActive });
+  ctx.restore();
+
+  // speed lines during nitro
+  if (nitroActive && state === STATE.RACING) {
+    ctx.strokeStyle = "rgba(150,225,255,0.35)";
+    ctx.lineWidth = Math.max(1, W / 640);
+    for (let i = 0; i < 9; i++) {
+      const sx = Math.random() * W;
+      const sy = Math.random() * H * 0.8;
+      const len = H * (0.05 + Math.random() * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx, sy + len);
+      ctx.stroke();
+    }
+  }
+
+  // vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.98);
+  vg.addColorStop(0, "rgba(0,0,0,0)");
+  vg.addColorStop(1, "rgba(0,0,0,0.34)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// ---------- Main loop ----------
+let lastTime = performance.now();
+let hudTick = 0;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  if (!(dt > 0)) dt = 0.016;
+  dt = Math.min(dt, 0.05);
+
+  switch (state) {
+    case STATE.MENU: {
+      // attract mode: slow camera drift through the track
+      position = (position + 560 * dt) % trackLength;
+      playerX = Math.sin(now * 0.00024) * 0.42;
+      updateTraffic(dt);
+      break;
+    }
+    case STATE.PAUSED:
+      break;
+    default:
+      update(dt);
+  }
+
+  render();
+  if ((hudTick++ & 1) === 0) updateHUD();
+  updateAudio();
+}
+
+// ---------- Boot ----------
+buildTrack();
+resetCars();
+fitCanvas();
+window.addEventListener("resize", fitCanvas);
+window.addEventListener("orientationchange", () => setTimeout(fitCanvas, 120));
+requestAnimationFrame((t) => { lastTime = t; requestAnimationFrame(frame); });
+</script>
+</body>
+</html>

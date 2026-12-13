@@ -73,7 +73,10 @@ test('homepage submissions route into chat and show only online or offline statu
   assert.doesNotMatch(script, /AI connected ·|Connected to \$\{provider\}/);
   assert.doesNotMatch(chat, /Ravion is ready|Gemini connected/i);
   assert.match(api, /return sendJson\(res, 200, \{ configured: online, online \}\)/);
-  assert.match(api, /retryable = \[401, 403, 408, 425, 429\]/);
+  assert.match(api, /retryable = \[401, 403, 404, 408, 425, 429\]/);
+  assert.match(api, /'anthropic', 'groq'/);
+  assert.match(api, /api\.anthropic\.com\/v1\/messages/);
+  assert.match(api, /api\.groq\.com\/openai\/v1\/chat\/completions/);
 });
 
 test('homepage and chat load the shared refreshed design system', () => {

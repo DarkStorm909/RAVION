@@ -4,7 +4,7 @@ A responsive AI landing page with a server-side chat endpoint. The site uses van
 
 ## AI providers
 
-Ravion uses Gemini first when both providers are configured, and automatically retries with OpenAI when the first provider is busy, rate-limited, unavailable, or returns a server error. If only one provider key is configured, it uses that provider. The Gemini route uses Google’s `generateContent` API and defaults to `gemini-3.8-flash`.
+Ravion can use Gemini, OpenAI, Anthropic, and Groq. It tries Gemini first by default, then automatically falls back through every other configured provider when one is busy, rate-limited, unavailable, or returns a server error. Set `RAVION_AI_PROVIDER` to choose another first provider. If only one provider key is configured, Ravion uses that provider. Each provider has its own model setting and safe default.
 
 For local development:
 
@@ -18,19 +18,19 @@ Open `http://localhost:4173`. Run `npm run build` for the production bundle. The
 
 ### Environment options
 
-- `GEMINI_API` or `GEMINI_API_KEY` — Gemini key; preferred when present.
-- `RAVION_GEMINI_MODEL` — optional Gemini model override (default `gemini-3.8-flash`).
-- `RAVION_AI_PROVIDER` — optionally choose the preferred first provider (`gemini` or `openai`); the other configured provider remains available as an automatic backup.
-- `OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API` — OpenAI key fallback.
+- `GEMINI_API` or `GEMINI_API_KEY` — Gemini credential; `RAVION_GEMINI_MODEL` optionally overrides its model (default `gemini-3.8-flash`).
+- `OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API` — OpenAI credential; `OPENAI_MODEL` or `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, and `RAVION_MODEL_ATLAS` optionally override models.
+- `ANTHROPIC_API_KEY` — Anthropic credential; `ANTHROPIC_MODEL` optionally overrides the default `claude-haiku-5-5`.
+- `GROQ_API_KEY` — Groq credential; `GROQ_MODEL` optionally overrides the default `openai/gpt-oss-20b`.
+- `RAVION_AI_PROVIDER` — optional preferred first provider: `gemini`, `openai`, `anthropic`, or `groq`. Other configured providers are tried as fallbacks.
 - `AI_BASE_URL` — optional OpenAI-compatible API root; defaults to `https://api.openai.com/v1`.
-- `OPENAI_MODEL` or `RAVION_MODEL_SAGE`, `RAVION_MODEL_SPARK`, `RAVION_MODEL_ATLAS` — optional OpenAI model IDs.
 - `PORT` — optional local server port (defaults to `4173`).
 
 Sage, Spark, and Atlas are behavior presets; the provider model can be configured separately. `Think deeper` requests a more considered answer without exposing private chain-of-thought. Chat streams responses and supports follow-up context, stop generation, regenerate, safe Markdown rendering, copy/export, optional browser speech recognition/read-aloud, and up to eight browser-local conversation sessions. Voice dictation is handled by the browser’s speech service; only the recognized text is sent to the configured AI provider. The dedicated `/chat` page supports up to three UTF-8 text attachments per message (`.txt`, `.md`, `.csv`, `.json`, `.yaml`, `.yml`, `.log`), up to 2 MB per file and 8,000 extracted characters total. Attachment text is sent to the configured AI provider with the prompt and is included in local browser history until that chat is deleted. The endpoint applies request validation and a basic per-IP rate limit. Ravion does not currently provide web browsing, image generation, or account sync.
 
 ## Vercel
 
-For automatic failover, configure server-side keys for both Gemini (`GEMINI_API` or `GEMINI_API_KEY`) and OpenAI (`OPENAI_API_KEY`, `AI_API_KEY`, or `GPT_API`) in Vercel for the environments you deploy. Either key works alone, but failover requires both. Keep keys in Vercel’s shared/project environment settings; never put them in browser code. The `/api/chat` serverless function is in `api/chat.js`.
+Add any provider credentials you want to Vercel’s server-side environment settings: `GEMINI_API`, `OPENAI_API_KEY` (or `GPT_API`), `ANTHROPIC_API_KEY`, and/or `GROQ_API_KEY`. One key works by itself; automatic failover tries every additional provider whose key is configured. Keep all keys in Vercel Variables—never put them in browser code or send them in chat. The `/api/chat` serverless function is in `api/chat.js`.
 
 ## Checks
 

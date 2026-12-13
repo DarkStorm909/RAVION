@@ -32,8 +32,15 @@ function invoke(method, body, ip = `test-${Math.random()}`) {
 }
 
 function withEnv(values, run) {
-  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-  for (const [key, value] of Object.entries(values)) {
+  const effectiveValues = {
+    ANTHROPIC_API_KEY: undefined,
+    ANTHROPIC_MODEL: undefined,
+    GROQ_API_KEY: undefined,
+    GROQ_MODEL: undefined,
+    ...values,
+  };
+  const previous = Object.fromEntries(Object.keys(effectiveValues).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(effectiveValues)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
@@ -111,6 +118,88 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
       });
       assert.equal(longResponse.statusCode, 200);
       assert.equal(sentRequest.messages.at(-1).content.length, 7000);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('Anthropic streams responses through its Messages API', async () => {
+  await withEnv({
+    ANTHROPIC_API_KEY: 'test-anthropic-key',
+    ANTHROPIC_MODEL: 'claude-test-model',
+    OPENAI_API_KEY: undefined,
+    AI_API_KEY: undefined,
+    GPT_API: undefined,
+    GEMINI_API: undefined,
+    GEMINI_API_KEY: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    let sentUrl;
+    global.fetch = async (url, options) => {
+      sentUrl = String(url);
+      const request = JSON.parse(options.body);
+      assert.equal(options.headers['x-api-key'], 'test-anthropic-key');
+      assert.equal(options.headers['anthropic-version'], '2023-06-01');
+      assert.equal(request.model, 'claude-test-model');
+      assert.match(request.system, /identify yourself as Ravion/);
+      assert.equal(request.messages.at(-1).content, 'Hello');
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude reply."}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'));
+          controller.close();
+        },
+      });
+      return { ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body };
+    };
+    try {
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Hello' }],
+        stream: true,
+      });
+      assert.equal(sentUrl, 'https://api.anthropic.com/v1/messages');
+      assert.match(response.writes.join(''), /Claude reply\./);
+      assert.match(response.writes.join(''), /"provider":"Anthropic"/);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('Groq uses its OpenAI-compatible chat completions API', async () => {
+  await withEnv({
+    GROQ_API_KEY: 'test-groq-key',
+    GROQ_MODEL: 'llama-test-model',
+    OPENAI_API_KEY: undefined,
+    AI_API_KEY: undefined,
+    GPT_API: undefined,
+    GEMINI_API: undefined,
+    GEMINI_API_KEY: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    let sentUrl;
+    global.fetch = async (url, options) => {
+      sentUrl = String(url);
+      const request = JSON.parse(options.body);
+      assert.equal(options.headers.Authorization, 'Bearer test-groq-key');
+      assert.equal(request.model, 'llama-test-model');
+      assert.equal(request.messages.at(-1).content, 'Hello');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: 'Groq reply.' } }] }),
+      };
+    };
+    try {
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Hello' }],
+      });
+      assert.equal(sentUrl, 'https://api.groq.com/openai/v1/chat/completions');
+      assert.equal(response.json().answer, 'Groq reply.');
+      assert.equal(response.json().provider, 'Groq');
     } finally {
       global.fetch = originalFetch;
     }

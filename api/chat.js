@@ -153,6 +153,7 @@ async function handler(req, res) {
           generationConfig: {
             temperature: modelName === 'Spark 1.4' ? 0.8 : 0.55,
             maxOutputTokens: 1200,
+            thinkingConfig: { thinkingLevel: deepThinking ? 'medium' : 'low' },
           },
         }
       : {

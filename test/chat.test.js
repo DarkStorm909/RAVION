@@ -176,6 +176,7 @@ test('Gemini key is preferred and uses the generateContent API safely', async ()
       assert.equal(sentUrl, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
       assert.equal(sentRequest.contents[1].role, 'model');
       assert.equal(sentRequest.contents[2].parts[0].text, 'Continue.');
+      assert.equal(sentRequest.generationConfig.thinkingConfig.thinkingLevel, 'low');
     } finally {
       global.fetch = originalFetch;
     }

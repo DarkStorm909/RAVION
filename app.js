@@ -92,12 +92,15 @@ async function submitPrompt() {
   responseFooter.textContent = 'Connecting securely to your AI provider';
   document.querySelector('.response-model').textContent = `· ${selectedModel}`;
   const currentConversation = [...conversation, { role: 'user', content: prompt }].slice(-20);
+  const requestController = new AbortController();
+  const requestTimeout = setTimeout(() => requestController.abort(), 65000);
 
   try {
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ model: selectedModel, messages: currentConversation, thinkDeeper }),
+      signal: requestController.signal,
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
@@ -108,8 +111,11 @@ async function submitPrompt() {
     promptInput.style.height = '';
     responseFooter.textContent = 'Powered by your configured AI provider · Ravion does not store chat history';
   } catch (error) {
-    showError(error.message || 'Something went wrong. Please try again.');
+    showError(error.name === 'AbortError'
+      ? 'The provider took too long to respond. Try again with a shorter prompt.'
+      : error.message || 'Something went wrong. Please try again.');
   } finally {
+    clearTimeout(requestTimeout);
     pending = false;
     sendButton.disabled = false;
     sendButton.textContent = '↑';

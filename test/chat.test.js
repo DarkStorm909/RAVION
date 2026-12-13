@@ -9,7 +9,11 @@ function mockResponse() {
     statusCode: 200,
     headers: {},
     body: '',
+    writes: [],
+    headersSent: false,
     setHeader(name, value) { this.headers[name] = value; },
+    write(chunk) { this.headersSent = true; this.writes.push(String(chunk)); return true; },
+    flushHeaders() { this.headersSent = true; },
     end(body = '') { this.body = body; },
     json() { return JSON.parse(this.body); },
   };
@@ -99,6 +103,54 @@ test('chat accepts the shared GPT_API alias and forwards to the configured provi
       });
       assert.equal(longResponse.statusCode, 200);
       assert.equal(sentRequest.messages.at(-1).content.length, 7000);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+test('Gemini stream endpoint forwards text chunks as server-sent events', async () => {
+  await withEnv({
+    GEMINI_API: 'test-gemini-key',
+    GEMINI_API_KEY: undefined,
+    OPENAI_API_KEY: undefined,
+    AI_API_KEY: undefined,
+    GPT_API: undefined,
+    RAVION_AI_PROVIDER: undefined,
+    RAVION_GEMINI_MODEL: undefined,
+  }, async () => {
+    const originalFetch = global.fetch;
+    let sentUrl;
+    global.fetch = async (url, options) => {
+      sentUrl = String(url);
+      const request = JSON.parse(options.body);
+      assert.equal(options.headers['x-goog-api-key'], 'test-gemini-key');
+      assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'low');
+      const encoder = new TextEncoder();
+      const events = [
+        { candidates: [{ content: { parts: [{ text: 'I am ' }] } }] },
+        { candidates: [{ content: { parts: [{ text: 'Ravion.' }] } }] },
+      ];
+      const body = new ReadableStream({
+        start(controller) {
+          for (const event of events) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          controller.close();
+        },
+      });
+      return { ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body };
+    };
+    try {
+      const response = await invoke('POST', {
+        model: 'Sage 2.1',
+        messages: [{ role: 'user', content: 'Who are you?' }],
+        stream: true,
+      });
+      assert.match(sentUrl, /:streamGenerateContent\?alt=sse$/);
+      assert.match(response.headers['Content-Type'], /text\/event-stream/);
+      const stream = response.writes.join('');
+      assert.match(stream, /"text":"I am "/);
+      assert.match(stream, /"text":"Ravion\."/);
+      assert.match(stream, /"type":"done"/);
     } finally {
       global.fetch = originalFetch;
     }

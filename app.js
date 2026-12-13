@@ -178,6 +178,55 @@ function showError(message) {
   responseFooter.textContent = 'Your message was not saved by Ravion.';
 }
 
+async function readStreamResponse(response, onToken, onProvider = () => {}) {
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('text/event-stream') || !response.body) {
+    const result = await response.json();
+    if (result.answer) onToken(result.answer);
+    if (result.provider) onProvider(result.provider);
+    return { answer: result.answer || '', provider: result.provider || '' };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let answer = '';
+  let provider = '';
+  const handleBlock = (block) => {
+    const dataText = block.split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n');
+    if (!dataText) return;
+    let event;
+    try { event = JSON.parse(dataText); } catch { return; }
+    if (event.type === 'token' && typeof event.text === 'string') {
+      answer += event.text;
+      onToken(event.text);
+    } else if (event.type === 'start' || event.type === 'done') {
+      provider = event.provider || provider;
+      if (provider) onProvider(provider);
+    } else if (event.type === 'error') {
+      throw new Error(event.error || 'The response stream was interrupted.');
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const block of blocks) handleBlock(block);
+      if (done) break;
+    }
+    if (buffer.trim()) handleBlock(buffer);
+    return { answer, provider };
+  } finally {
+    try { await reader.cancel(); } catch { /* The stream may already be closed. */ }
+  }
+}
+
 function formatBytes(bytes) {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -290,31 +339,51 @@ async function submitPrompt() {
   const currentConversation = [...conversation, { role: 'user', content: requestPrompt }].slice(-20);
   const requestController = new AbortController();
   const requestTimeout = setTimeout(() => requestController.abort(), 65000);
+  let receivedText = '';
+  let providerLabel = 'your AI provider';
 
   try {
     const response = await fetch('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ model: selectedModel, messages: currentConversation, thinkDeeper }),
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
+      body: JSON.stringify({ model: selectedModel, messages: currentConversation, thinkDeeper, stream: true }),
       signal: requestController.signal,
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
-    conversation.push({ role: 'user', content: requestPrompt }, { role: 'assistant', content: result.answer });
+    if (!response.ok) {
+      let result = {};
+      try { result = await response.json(); } catch { /* Keep a safe status-based message. */ }
+      throw new Error(result.error || `Request failed (${response.status}).`);
+    }
+    const streamed = await readStreamResponse(response, (chunk) => {
+      receivedText += chunk;
+      if (assistantMessage) {
+        assistantMessage.article.classList.remove('is-loading');
+        assistantMessage.text.textContent = receivedText;
+        scrollChatToBottom();
+      }
+      if (responseBody) responseBody.textContent = receivedText;
+      if (responseFooter) responseFooter.textContent = `Receiving response · ${providerLabel}`;
+    }, (provider) => {
+      providerLabel = provider;
+      if (responseFooter) responseFooter.textContent = `Connected to ${provider} · waiting for first words…`;
+    });
+    if (!streamed.answer.trim()) throw new Error('The AI provider returned an empty response. Please try again.');
+    providerLabel = streamed.provider || providerLabel;
+    conversation.push({ role: 'user', content: requestPrompt }, { role: 'assistant', content: streamed.answer });
     if (conversation.length > 20) conversation.splice(0, conversation.length - 20);
     if (assistantMessage) {
       assistantMessage.article.classList.remove('is-loading');
-      assistantMessage.text.textContent = result.answer;
-      addCopyButton(assistantMessage.article, result.answer);
+      assistantMessage.text.textContent = streamed.answer;
+      addCopyButton(assistantMessage.article, streamed.answer);
       scrollChatToBottom();
     }
-    if (responseBody) responseBody.textContent = result.answer;
+    if (responseBody) responseBody.textContent = streamed.answer;
     promptInput.value = '';
     promptInput.style.height = '';
     attachedFiles.splice(0, attachedFiles.length);
     renderAttachments();
     updatePromptControls();
-    if (responseFooter) responseFooter.textContent = 'Powered by your configured AI provider · Ravion does not store chat history';
+    if (responseFooter) responseFooter.textContent = `Powered by ${providerLabel} · Ravion does not store chat history`;
   } catch (error) {
     const message = error.name === 'AbortError'
       ? 'The provider took too long to respond. Try again with a shorter prompt.'
@@ -322,8 +391,12 @@ async function submitPrompt() {
     if (assistantMessage) {
       assistantMessage.article.classList.remove('is-loading');
       assistantMessage.article.classList.add('is-error');
-      assistantMessage.text.textContent = message;
+      assistantMessage.text.textContent = receivedText ? `${receivedText}\n\n${message}` : message;
       scrollChatToBottom();
+    } else if (receivedText && responseBody) {
+      responseBody.textContent = `${receivedText}\n\n${message}`;
+      responseBody.classList.add('response-error');
+      responseFooter.textContent = 'The response was interrupted.';
     } else {
       showError(message);
     }

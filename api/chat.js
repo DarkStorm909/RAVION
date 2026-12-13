@@ -52,6 +52,110 @@ function getModel(provider, persona) {
   return OPENAI_MODELS[persona];
 }
 
+function extractAnswer(provider, data) {
+  if (provider === 'gemini') {
+    const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+    return Array.isArray(parts) ? parts.map((part) => typeof part.text === 'string' ? part.text : '').join('') : '';
+  }
+  const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((part) => typeof part.text === 'string' ? part.text : '').join('');
+  return '';
+}
+
+function extractDelta(provider, data) {
+  if (provider === 'gemini') {
+    const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+    return Array.isArray(parts) ? parts.map((part) => typeof part.text === 'string' ? part.text : '').join('') : '';
+  }
+  const content = data && data.choices && data.choices[0] && data.choices[0].delta && data.choices[0].delta.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((part) => typeof part.text === 'string' ? part.text : '').join('');
+  return '';
+}
+
+function writeStreamEvent(res, payload) {
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+async function relayStream(upstream, res, provider, modelName, controller) {
+  const contentType = upstream.headers && upstream.headers.get ? upstream.headers.get('content-type') || '' : '';
+  const providerLabel = provider === 'gemini' ? 'Gemini' : 'OpenAI';
+  if (!contentType.includes('text/event-stream')) {
+    let data;
+    try {
+      data = await upstream.json();
+    } catch {
+      return sendJson(res, 502, { error: 'The AI provider returned an unreadable response.' });
+    }
+    const answer = extractAnswer(provider, data).trim();
+    if (!answer) return sendJson(res, 502, { error: 'The AI provider returned an empty response. Please try again.' });
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    writeStreamEvent(res, { type: 'token', text: answer });
+    writeStreamEvent(res, { type: 'done', model: modelName, provider: providerLabel });
+    res.end();
+    return;
+  }
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  writeStreamEvent(res, { type: 'start', provider: providerLabel });
+  let buffer = '';
+  let answer = '';
+  const decoder = new TextDecoder();
+  const reader = upstream.body.getReader();
+
+  const processBlock = (block) => {
+    const dataText = block.split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n');
+    if (!dataText || dataText === '[DONE]') return;
+    let data;
+    try {
+      data = JSON.parse(dataText);
+    } catch {
+      return;
+    }
+    if (data && data.error) throw new Error('The AI provider interrupted its response. Please try again.');
+    const text = extractDelta(provider, data);
+    if (text) {
+      answer += text;
+      writeStreamEvent(res, { type: 'token', text });
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const block of blocks) processBlock(block);
+      if (done) break;
+    }
+    if (buffer.trim()) processBlock(buffer);
+    if (!answer.trim()) {
+      writeStreamEvent(res, { type: 'error', error: 'The AI provider returned an empty response. Please try again.' });
+    } else {
+      writeStreamEvent(res, { type: 'done', model: modelName, provider: providerLabel });
+    }
+  } catch (error) {
+    const message = controller.signal.aborted
+      ? 'The provider took longer than expected. Please try again.'
+      : error.message || 'The provider stream was interrupted. Please try again.';
+    writeStreamEvent(res, { type: 'error', error: message });
+  } finally {
+    try { await reader.cancel(); } catch { /* The stream may already be closed. */ }
+    res.end();
+  }
+}
+
 function isRateLimited(req) {
   const forwarded = req.headers && req.headers['x-forwarded-for'];
   const ip = (Array.isArray(forwarded) ? forwarded[0] : forwarded || req.socket && req.socket.remoteAddress || 'unknown')
@@ -119,10 +223,13 @@ async function handler(req, res) {
   }
 
   const model = getModel(provider, modelName);
+  const stream = body.stream === true;
   let endpoint;
   try {
     if (provider === 'gemini') {
-      endpoint = new URL(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`);
+      const action = stream ? 'streamGenerateContent' : 'generateContent';
+      endpoint = new URL(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${action}`);
+      if (stream) endpoint.searchParams.set('alt', 'sse');
     } else {
       const baseUrl = (process.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
       endpoint = new URL(`${baseUrl}/chat/completions`);
@@ -152,7 +259,7 @@ async function handler(req, res) {
           })),
           generationConfig: {
             temperature: modelName === 'Spark 1.4' ? 0.8 : 0.55,
-            maxOutputTokens: 1200,
+            maxOutputTokens: deepThinking ? 1200 : 700,
             thinkingConfig: { thinkingLevel: deepThinking ? 'medium' : 'low' },
           },
         }
@@ -160,7 +267,8 @@ async function handler(req, res) {
           model,
           messages: [{ role: 'system', content: system }, ...messages],
           temperature: modelName === 'Spark 1.4' ? 0.8 : 0.55,
-          max_tokens: 1200,
+          max_tokens: deepThinking ? 1200 : 700,
+          stream,
         };
     const upstream = await fetch(endpoint, {
       method: 'POST',
@@ -198,17 +306,19 @@ async function handler(req, res) {
       return sendJson(res, status, { error: errorMessage });
     }
 
+    if (stream) return await relayStream(upstream, res, provider, modelName, controller);
     const data = await upstream.json();
-    const answer = provider === 'gemini'
-      ? data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts
-        ? data.candidates[0].content.parts.map((part) => typeof part.text === 'string' ? part.text : '').join('')
-        : ''
-      : data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-    if (typeof answer !== 'string' || !answer.trim()) {
+    const answer = extractAnswer(provider, data);
+    if (!answer.trim()) {
       return sendJson(res, 502, { error: 'The AI provider returned an empty response. Please try again.' });
     }
     return sendJson(res, 200, { answer: answer.trim(), model: modelName, provider: provider === 'gemini' ? 'Gemini' : 'OpenAI' });
   } catch (error) {
+    if (res.headersSent) {
+      writeStreamEvent(res, { type: 'error', error: 'The response stream was interrupted. Please try again.' });
+      res.end();
+      return;
+    }
     if (error && error.name === 'AbortError') {
       return sendJson(res, 504, { error: 'That took longer than expected. Please try again.' });
     }

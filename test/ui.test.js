@@ -8,6 +8,8 @@ const path = require('node:path');
 test('browser chat calls the server route instead of generating canned replies', () => {
   const script = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   assert.match(script, /fetch\('\/api\/chat'/);
+  assert.match(script, /stream: true/);
+  assert.match(script, /readStreamResponse/);
   assert.doesNotMatch(script, /makePreviewReply/);
 });
 

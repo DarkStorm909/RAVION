@@ -795,7 +795,7 @@ const UNITS_PER_KM = 1 / KM_PER_UNIT;        // ≈ 180 000
 const CAR_SCALE    = 0.22;              // car width as a fraction of road half-width
 // two cars are side-by-side when their centre gap < CAR_SCALE*2; subtract a
 // little forgiveness so grazing the paintwork doesn't end the run
-const CAR_HALF_W   = CAR_SCALE - 0.05;
+const CAR_HALF_W   = 0.27;   // in offset units: cars touch at centre gap 0.54
 // Draw traffic right up to (and slightly past) the player's own depth. Culling
 // earlier made cars vanish in the last few metres before a collision, which read
 // as "the other car went invisible and hit me".
@@ -1067,6 +1067,8 @@ uniform float uHero;      // extra fill for the player car
 uniform float uAlpha;     // output alpha (1 = opaque, shadows blend)
 uniform float uFogMix;    // 0 = no fog (ground shadows), 1 = normal
 uniform float uShadow;    // 1 = ground-shadow pass (radial alpha from vCol.r)
+uniform sampler2D uNoise; // tileable procedural detail texture
+uniform float uDetail;    // 0..1 strength of world-space surface grain
 
 void main() {
   vec3 N = normalize(vNrm);
@@ -1086,6 +1088,39 @@ void main() {
   float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
 
   vec3 base = vCol;
+  float camDist = length(uCamPos - vWorld);
+
+  // World-space procedural surface detail: a tileable noise texture sampled
+  // triplanar so every face gets grain, with a low-frequency channel that
+  // breaks up large flat areas (grass patches, paint mottling).
+  if (uDetail > 0.001) {
+    vec3 an = abs(N);
+    vec3 bw = an * an * an * an;
+    bw /= (bw.x + bw.y + bw.z + 1e-4);
+    float ts = 0.0042;
+    vec3 nA = texture(uNoise, vWorld.zy * ts).rgb;
+    vec3 nB = texture(uNoise, vWorld.xz * ts).rgb;
+    vec3 nC = texture(uNoise, vWorld.xy * ts).rgb;
+    vec3 nt = nA * bw.x + nB * bw.y + nC * bw.z;
+    // second sample at an incommensurate scale, rotated 90 deg — mixes the
+    // tile period away so ground never reads as a repeating pattern
+    vec2 p2 = vWorld.xz * ts * 2.37 + vec2(31.7, 11.3);
+    float n2 = texture(uNoise, vec2(p2.y, p2.x)).r;
+    // stretched along the road for tarmac wear streaks
+    float streak = texture(uNoise, vWorld.xz * vec2(ts * 3.1, ts * 0.62)).g;
+    // low-frequency patches
+    float patches = texture(uNoise, vWorld.xz * ts * 0.23 + vec2(0.37, 0.61)).b;
+    // fade the detail out with distance so far ground stays calm
+    float dfade = clamp(1.0 - camDist * 0.000105, 0.0, 1.0);
+    dfade *= dfade;
+    float grain = (nt.r - 0.5) * 0.50 + (streak - 0.5) * 0.20 + (nt.b - 0.5) * 0.30
+                + (patches - 0.5) * 0.26 + (n2 - 0.5) * 0.22;
+    float k = uDetail * mix(0.16, 1.0, dfade);
+    base *= 1.0 + grain * k;
+    // faint warm/cool variation so surfaces don't read as a single flat hue
+    base *= mix(vec3(1.0), vec3(1.032, 1.0, 0.962), (nt.g - 0.5) * k * 0.7);
+  }
+
   vec3 col = base * (amb + diffuse);
   col += envc * uEnv * (0.35 + 0.65 * fres);
 
@@ -1117,8 +1152,7 @@ void main() {
   }
 
   // distance fog matched to the theme sky colour
-  float d = length(uCamPos - vWorld);
-  float fog = 1.0 - exp(-d * d * uFogDensity);
+  float fog = 1.0 - exp(-camDist * camDist * uFogDensity);
   col = mix(col, uFogCol, clamp(fog, 0.0, 1.0) * uFogMix);
 
   if (uShadow > 0.5) {
@@ -1223,16 +1257,26 @@ void main() {
     }
   }
 
-  // clouds: project the view direction onto a flat layer overhead
+  // clouds: map the view direction onto a spherical panorama (azimuth around
+  // the vertical axis, elevation up). A flat "ceiling" projection collapses
+  // to a point at the zenith and produces a giant ring straight overhead;
+  // the panorama has no singularity, and its one seam (atan wrap) sits behind
+  // the chase camera. The azimuth stretch makes clouds read as a wide deck.
   if (uClouds > 0.001 && dir.y > 0.005) {
-    vec2 cp = dir.xz / max(dir.y + 0.14, 0.07);
-    float t = uTime * 0.005;
-    float n  = fbm(cp * 0.55 + vec2(t, t * 0.35));
-    float n2 = fbm(cp * 1.35 - vec2(t * 0.7, t * 0.2));
-    float body = smoothstep(0.50, 0.80, n * 0.8 + n2 * 0.28);
-    float lit  = smoothstep(0.40, 0.85, n2);
+    float az = atan(dir.x, dir.z);                 // 0 straight down the road
+    float el = asin(clamp(dir.y, 0.0, 1.0));
+    vec2 cp = vec2(az * 2.35, el * 3.15);
+    float t = uTime * 0.012;
+    float w1 = fbm(cp * 0.42 + vec2(2.3, 7.9));
+    float w2 = fbm(cp * 0.37 + vec2(13.1, 3.3));
+    vec2 cq = cp + vec2(w1 - 0.5, w2 - 0.5) * 1.35;
+    float n  = fbm(vec2(cq.x + t, cq.y * 1.05 + t * 0.22));
+    float n2 = fbm(cq * 2.3 - vec2(t * 1.6, t * 0.4));
+    float body = smoothstep(0.46, 0.78, n * 0.80 + n2 * 0.30);
+    float lit  = smoothstep(0.42, 0.85, n2 * 0.65 + n * 0.45);
     vec3 cc = mix(uCloudShade, uCloudCol, lit);
-    body *= smoothstep(0.01, 0.16, dir.y) * uClouds;
+    // thinner toward the horizon so clouds sink into the haze
+    body *= smoothstep(0.01, 0.15, dir.y) * uClouds;
     col = mix(col, cc, body);
   }
 
@@ -1281,12 +1325,13 @@ function initGL(canvas) {
   progSky = link(SKY_VS, SKY_FS);
   if (!progMain || !progSky) { glOK = false; return false; }
 
-  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow"])
+  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow","uNoise","uDetail"])
     locMain[n] = gl.getUniformLocation(progMain, n);
   for (const n of ["uSkyTop","uSkyBot","uHorizon","uSunDir","uSunCol","uSunSize","uSunGlow","uStars","uRes","uTime","uMoon","uCamFwd","uCamRight","uCamUp","uTanHalf","uAspect","uClouds","uCloudCol","uCloudShade"])
     locSky[n] = gl.getUniformLocation(progSky, n);
 
   skyVAO = gl.createVertexArray();
+  buildNoiseTexture();
   gl.enable(gl.DEPTH_TEST);
   gl.disable(gl.CULL_FACE);
   glOK = true;
@@ -1296,6 +1341,7 @@ function initGL(canvas) {
 // Rebuild every GL-side resource after a context loss. Textures, buffers and
 // programs all die with the context, so the whole asset set is re-uploaded.
 function rebuildGLResources() {
+  buildNoiseTexture();
   buildFlameMesh();
   buildShadowMesh();
   if (!initWeather()) return false;
@@ -1306,6 +1352,60 @@ function rebuildGLResources() {
   fitCanvas();
   buildAllAssets();
   return true;
+}
+
+// ---------- Detail texture ----------
+// A small tileable noise atlas generated on the CPU and uploaded once. Each
+// channel is a different scale of value noise:
+//   R: fine grain     G: directional fibre (for wear streaks)     B: broad patches
+// The fragment shader samples it triplanar in world space, so the texture
+// tiles seamlessly wherever it lands without any per-mesh UVs.
+let noiseTex = null;
+
+function buildNoiseTexture() {
+  const S = 128;
+  const data = new Uint8Array(S * S * 4);
+  const hash = (x, y, seed) => {
+    const h = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  const vnoise = (u, v, seed) => {
+    const x0 = Math.floor(u), y0 = Math.floor(v);
+    const fx = u - x0, fy = v - y0;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const w = (x, y) => hash(((x % S) + S) % S, ((y % S) + S) % S, seed);
+    const a = w(x0, y0), b = w(x0 + 1, y0), c = w(x0, y0 + 1), d = w(x0 + 1, y0 + 1);
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+  };
+  const fbm = (u, v, seed, oct) => {
+    let s = 0, amp = 0.5, norm = 0, f = 1;
+    for (let o = 0; o < oct; o++) {
+      s += amp * vnoise(u * f, v * f, seed + o * 13.1);
+      norm += amp; amp *= 0.5; f *= 2;
+    }
+    return s / norm;
+  };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S * 8, v = y / S * 8;
+    const i = (y * S + x) * 4;
+    // R: fine grain (4 octaves at base scale 8)
+    data[i]     = Math.round(fbm(u, v, 1.0, 4) * 255);
+    // G: fibre/streak channel — noise stretched horizontally, then wrapped
+    data[i + 1] = Math.round(fbm(u * 0.5, v * 2.5, 7.0, 3) * 255);
+    // B: broad patches (low frequency)
+    data[i + 2] = Math.round(fbm(u * 0.28, v * 0.28, 21.0, 2) * 255);
+    data[i + 3] = 255;
+  }
+  if (noiseTex) gl.deleteTexture(noiseTex);
+  noiseTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.bindTexture(gl.TEXTURE_2D, null);
 }
 
 // ---------- Mesh building ----------
@@ -2012,7 +2112,7 @@ const R_TERRAIN = 9000;  // wide grassy terrain either side, follows the hills
 
 // Meshes are authored in small local units; these bring them to world scale
 // (1 world unit = 1 cm): a car is ~1.8 m wide, a pine ~11 m tall, a sign ~2.5 m.
-const SC = { car: 14.4, tree: 3.9, bush: 2.4, boulder: 2.8, sign: 1.6, post: 1.7 };
+const SC = { car: 13.0, tree: 3.9, bush: 2.4, boulder: 2.8, sign: 1.6, post: 1.7 };
 
 // Objects sit on the terrain, which dips below the tarmac at the verge.
 const VERGE_DROP = 22;
@@ -2113,10 +2213,10 @@ function buildRoadChunk(startIdx, count) {
     if (PAL.lane) {
       const edgeCol = hex3(PAL.lane, dark ? 0.92 : 1.0);
       for (const sgn of [-1, 1]) {
-        const ex = sgn * (R_HALF - 58);
+        const ex = sgn * (R_HALF - 20);
         quad(out,
-          [cA[0] + ex - 13, cA[1] + 0.6, a0.z], [cA[0] + ex + 13, cA[1] + 0.6, a0.z],
-          [cB[0] + ex + 13, cB[1] + 0.6, a1.z], [cB[0] + ex - 13, cB[1] + 0.6, a1.z],
+          [cA[0] + ex - 10, cA[1] + 0.6, a0.z], [cA[0] + ex + 10, cA[1] + 0.6, a0.z],
+          [cB[0] + ex + 10, cB[1] + 0.6, a1.z], [cB[0] + ex - 10, cB[1] + 0.6, a1.z],
           edgeCol, up);
       }
       // dashed lane dividers: 2 segs painted, 1 seg gap
@@ -2313,12 +2413,36 @@ const cam = {
   far: 60000,
 };
 
+// Height of the road surface at any world z (matches the ribbon geometry).
+function roadYAt(z) {
+  const seg = findSegment(z);
+  const pct = (((z % SEG_LEN) + SEG_LEN) % SEG_LEN) / SEG_LEN;
+  return seg.p1.world.y + (seg.p2.world.y - seg.p1.world.y) * pct;
+}
+
+// Height of whatever the car is driving on: tarmac, or the verge that drops
+// away past the edge. `offset` is in road-half-width units (1 = road edge).
+function surfaceYAt(z, offset) {
+  const base = roadYAt(z);
+  const over = Math.max(0, Math.abs(offset) - 1) * R_HALF / R_VERGE;
+  return base - Math.min(over, 1) * 14;
+}
+
+// Road direction at z: pitch (to align the car with a hill) and yaw (to align
+// it with a bend). Returned in the body-rotation convention used by the
+// car draws: positive pitch tips the nose down, positive yaw swings the nose
+// toward world +X.
+function roadDirAt(z, half) {
+  const h = half || 120;
+  const dydz = (roadYAt(z + h) - roadYAt(z - h)) / (2 * h);
+  const dxdz = (centreXAt(z + h) - centreXAt(z - h)) / (2 * h);
+  return { pitch: -Math.atan(dydz), yaw: Math.atan(dxdz) };
+}
+
 function playerWorldPos() {
-  const seg = findSegment(position + PLAYER_Z);
-  const pct = ((position + PLAYER_Z) % SEG_LEN) / SEG_LEN;
-  const y = seg.p1.world.y + (seg.p2.world.y - seg.p1.world.y) * pct;
-  const cx = segCenter(seg.index)[0];
-  return [cx + playerX * R_HALF * 0.55, y + 18, position + PLAYER_Z];
+  const z = position + PLAYER_Z;
+  const cx = centreXAt(z);
+  return [cx + playerX * R_HALF, surfaceYAt(z, playerX), z];
 }
 
 function updateCamera(dt) {
@@ -2411,6 +2535,10 @@ function render3D(dt) {
 
   // ---------- lit world ----------
   gl.useProgram(progMain);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+  gl.uniform1i(locMain.uNoise, 0);
+  gl.uniform1f(locMain.uDetail, 0.0);
   gl.uniformMatrix4fv(locMain.uProj, false, proj);
   gl.uniformMatrix4fv(locMain.uView, false, view);
   gl.uniform3fv(locMain.uCamPos, cam.pos);
@@ -2426,7 +2554,7 @@ function render3D(dt) {
   // headlights come on as the world gets dark
   const nightI = PAL.stars > 0.5 ? 1.0 : (PAL.theme === "sunset" ? 0.45 : (PAL.theme === "rain" ? 0.5 : 0.15));
   const ppos = playerWorldPos();
-  gl.uniform3f(locMain.uHeadPos, ppos[0], ppos[1] + 40, ppos[2] - 90);
+  gl.uniform3f(locMain.uHeadPos, ppos[0], ppos[1] + 62, ppos[2] - 120);
   gl.uniform3f(locMain.uHeadDir, 0, -0.13, 1);
   gl.uniform1f(locMain.uHeadI, nightI);
 
@@ -2435,12 +2563,14 @@ function render3D(dt) {
 
   // mountains (emissive-ish: they read as backdrop, not lit objects)
   setCommon(0, 0, 0.02);
+  setDetail(0.18);
   drawAt(ridgeFarMesh, M4.translate(cam.pos[0], 0, cam.pos[2]));
   drawAt(ridgeNearMesh, M4.translate(cam.pos[0], 0, cam.pos[2]));
 
   // road chunks near the camera. Test the chunk's whole z span, not its start:
   // testing only z0 culled the ground under the car once a boundary was passed.
   setCommon(0, 0.10, 0.10);
+  setDetail(0.62);
   const pz = position + PLAYER_Z;
   const L = trackLength;
   for (const c of roadChunks) {
@@ -2480,6 +2610,9 @@ function setCommon(emissive, specular, env, hero) {
   gl.uniform1f(locMain.uShadow, 0);
 }
 
+// Strength of the world-space grain for subsequent draws (0 = texture off).
+function setDetail(v) { gl.uniform1f(locMain.uDetail, v); }
+
 function bindAndDraw(mesh) {
   if (!mesh || !mesh.count) return;
   gl.bindVertexArray(mesh.vao);
@@ -2501,6 +2634,7 @@ function drawGroundShadows(pz) {
   if (!shadowMesh) return;
   const L = trackLength;
   setCommon(1, 0, 0, 0);          // unlit black, straight from vertex colour
+  setDetail(0);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
@@ -2543,11 +2677,9 @@ function drawGroundShadows(pz) {
     if (d > L * 0.5) d -= L;
     if (d < -L * 0.5) d += L;
     if (d < -1500 || d > 20000) continue;
-    const seg = findSegment(car.z);
-    const pct = ((car.z % SEG_LEN) + SEG_LEN) % SEG_LEN / SEG_LEN;
-    const y = seg.p1.world.y + (seg.p2.world.y - seg.p1.world.y) * pct;
-    const cx = segCenter(seg.index)[0];
-    const x = cx + car.offset * R_HALF * 0.6;
+    const cx = centreXAt(car.z);
+    const x = cx + car.offset * R_HALF;
+    const y = surfaceYAt(car.z, car.offset);
     // car is ~11 units half-length x 5 half-width in mesh units
     drawShadow(x, y + 2, car.z, 5.6 * SC.car, 11.4 * SC.car, 0.42);
   }
@@ -2555,7 +2687,7 @@ function drawGroundShadows(pz) {
   // player
   {
     const p = playerWorldPos();
-    drawShadow(p[0], p[1] - 15, p[2] + 4, 5.8 * SC.car, 11.6 * SC.car, 0.48);
+    drawShadow(p[0], p[1] + 2, p[2] + 4, 5.8 * SC.car, 11.6 * SC.car, 0.48);
   }
 
   gl.depthMask(true);
@@ -2568,6 +2700,7 @@ function drawGroundShadows(pz) {
 function drawScenery3D(pz) {
   const L = trackLength;
   setCommon(0, 0.05, 0.0);
+  setDetail(0.42);
   for (const seg of segments) {
     if (!seg.sprites.length) continue;
     let d = seg.p1.world.z - pz;
@@ -2612,20 +2745,25 @@ function drawTraffic3D(pz) {
     // Draw right up to the collision point; only cull well behind the camera.
     if (d < -1500 || d > 30000) continue;
 
-    const seg = findSegment(car.z);
-    const pct = ((car.z % SEG_LEN) + SEG_LEN) % SEG_LEN / SEG_LEN;
-    const y = seg.p1.world.y + (seg.p2.world.y - seg.p1.world.y) * pct;
-    const cx = segCenter(seg.index)[0];
-    const x = cx + car.offset * R_HALF * 0.6;
+    const cx = centreXAt(car.z);
+    const x = cx + car.offset * R_HALF;
+    const gy = surfaceYAt(car.z, car.offset);
+    const rd = roadDirAt(car.z, 100);
+    const cSeg = findSegment(car.z);
 
     const mesh = tintCarMesh(car.body, car.color);
-    const model = M4.mul(
-      M4.translate(x, y - 4, car.z),
-      M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car))
+    const bodyMat = M4.mul(
+      M4.translate(x, gy + 1, car.z),
+      M4.mul(M4.rotY(rd.yaw),
+        M4.mul(M4.rotZ(cSeg.curve * 0.010),
+          M4.mul(M4.rotX(rd.pitch),
+            M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car)))))
     );
+    const model = bodyMat;
     gl.uniformMatrix4fv(locMain.uModel, false, model);
     gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
     setCommon(0, 0.55, 0.30);
+    setDetail(0.16);
     bindAndDraw(mesh);
   }
 }
@@ -2634,37 +2772,39 @@ function drawPlayer3D(dt) {
   const p = playerWorldPos();
   const speedPct = clamp(speed / NITRO_MAX, 0, 1);
   const steerIn = (keys.left ? -1 : 0) + (keys.right ? 1 : 0);
-  const yaw = steerIn * 0.085 + curveLean(p);
-  const roll = -steerIn * 0.075 + curveLean(p) * 0.55;
-  const pitch = -speedPct * 0.014 - (keys.up ? 0.012 : 0) + (keys.down ? 0.022 : 0);
+  const rd = roadDirAt(p[2], 140);
+  const segC = findSegment(p[2]).curve;
+  // +X is screen LEFT in the chase view, so steering right swings the nose
+  // toward -X and the body leans outward (+X side down).
+  const yaw = -steerIn * 0.15 + rd.yaw;
+  const roll = -steerIn * 0.085 + segC * 0.014;
+  // sit on the road surface and pitch with the hill, plus a little squat/dive
+  const pitch = rd.pitch - speedPct * 0.006 - (keys.up ? 0.010 : 0) + (keys.down ? 0.018 : 0);
 
   const body = M4.mul(
-    M4.translate(p[0], p[1] - 4, p[2]),
+    M4.translate(p[0], p[1] + 1, p[2]),
     M4.mul(M4.rotY(yaw), M4.mul(M4.rotZ(roll), M4.rotX(pitch)))
   );
   const model = M4.mul(body, M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car)));
   gl.uniformMatrix4fv(locMain.uModel, false, model);
   gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
   setCommon(0, 0.85, 0.45, 0.42);
+  setDetail(0.14);
   bindAndDraw(playerCarMesh);
 
   // nitro flames out of the exhausts
   if (nitroActive) {
     setCommon(0.85, 0, 0.0);
+    setDetail(0);
     const flame = M4.mul(
-      M4.translate(p[0], p[1] - 6, p[2] + 52),
-      M4.mul(M4.rotX(-Math.PI / 2), M4.scale(1, 1.1 + Math.random() * 0.5, 1))
+      M4.translate(p[0], p[1] + 20, p[2] - 152),
+      M4.mul(M4.rotX(-Math.PI / 2), M4.scale(1.1, 1.1 + Math.random() * 0.5, 1.1))
     );
     gl.uniformMatrix4fv(locMain.uModel, false, flame);
     gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(flame));
     bindAndDraw(flameMesh);
   }
   void dt;
-}
-
-function curveLean(p) {
-  const seg = findSegment(position + PLAYER_Z);
-  return 0 - seg.curve * 0.02;
 }
 
 // Soft ground-shadow disc shared by every object. Drawn as a blended pass
@@ -3596,17 +3736,19 @@ function update(dt) {
   const playerSegment = findSegment(position + PLAYER_Z);
   const speedPct = speed / MAX_SPEED;
 
-  // steering
+  // steering. The chase camera looks down +Z, so screen-right is world -X.
   const dx = dt * STEER * (0.35 + 0.65 * speedPct);
-  if (keys.left)  playerX -= dx;
-  if (keys.right) playerX += dx;
+  if (keys.left)  playerX += dx;
+  if (keys.right) playerX -= dx;
 
   // Centrifugal drift: a gentle outward pull in curves, independent of the
   // steering rate. Clamped per SECOND, then scaled by dt exactly once — it used
   // to be scaled by dt twice, which made the pull grow with frame time and
   // pinned the car against the wall on slow frames.
+  // In a right-hand curve (curve < 0, road bends toward -X) the car is thrown
+  // toward +X, so the outward push has the opposite sign to the curve.
   const MAX_PUSH_PER_SEC = 0.55;
-  const curvePush = playerSegment.curve * CENTRIFUGAL * speedPct;
+  const curvePush = -playerSegment.curve * CENTRIFUGAL * speedPct;
   playerX += Math.max(-MAX_PUSH_PER_SEC, Math.min(MAX_PUSH_PER_SEC, curvePush)) * dt;
 
   // nitro

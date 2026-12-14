@@ -5,8 +5,9 @@ A self-contained **3D** arcade racer that runs in any modern browser — desktop
 lives in a single `index.html`.
 
 The renderer is hand-written **WebGL 2** with no libraries: real perspective
-projection, real 3D meshes, per-vertex lighting, distance fog, headlights and
-dynamic sky.
+projection, real 3D meshes, per-vertex lighting, distance fog, headlights,
+dynamic sky, and a post-processing pipeline (MSAA, bloom, filmic tonemap and
+vignette).
 
 ![RAVION](screenshot.png)
 
@@ -35,6 +36,18 @@ python3 -m http.server 8080
   that bends and climbs. Lighting is per-vertex with hemispheric ambient, a key
   light, specular highlights and sky reflection on the car paint. Every car
   and tree casts a soft contact shadow on the ground.
+- **Post-processing pipeline** — on the *High* preset the scene renders into a
+  4x multisampled framebuffer, resolves into a texture, and runs a bright-pass
+  bloom (quarter-resolution, 9-tap cross blur) before a composite pass applies
+  filmic tone mapping, exposure, bloom and a soft vignette. All shaders are
+  hand-written GLSL; there is no dependency and no build step.
+- **Three graphics presets** — *Low* (direct-to-canvas, no post, reduced
+  detail and resolution scale), *Medium* (post + wet-road sheen + vignette,
+  no bloom/MSAA) and *High* (MSAA, bloom, vignette, full detail). Presets
+  change live — the render targets are rebuilt on the fly.
+- **Graphics controls on the pause screen** — hitting pause opens a compact
+  card with the quality preset, a shadow toggle and world swatches, so you can
+  tune the look mid-race without digging through the settings menu.
 - **Procedural surface texture** — a tileable noise atlas is generated on the
   CPU at startup and sampled triplanar in world space by the fragment shader,
   so grass, tarmac and snow have grain, wear streaks and patchy variation with
@@ -64,7 +77,8 @@ python3 -m http.server 8080
   `localStorage` and restored on the next visit:
   - **Theme picker** with live preview swatches (the whole world is rebuilt in
     the new palette — vertex colours, lighting, fog and sky)
-  - **Graphics quality** — *High* / *Low* (low disables backdrop blur)
+  - **Graphics quality** — *Low* / *Medium* / *High* presets plus a shadow
+    toggle (see above)
   - **Difficulty** — *Easy* / *Normal* / *Hard*, changing traffic density
     (16 / 22 / 30 cars), traffic speed, top speed and score multiplier
   - **Sound effects**, **haptic feedback**, **camera shake**, **FPS counter**

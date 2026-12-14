@@ -288,6 +288,23 @@
     color: #fff; font-size: 17px; font-weight: 900;
     text-shadow: 0 1px 4px rgba(0,0,0,.8);
   }
+  .pause-card {
+    width: min(520px, 100%);
+    max-height: 92vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    background: linear-gradient(170deg, rgba(20,24,42,.97), rgba(10,12,24,.98));
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 20px;
+    padding: 20px 20px 16px;
+    text-align: left;
+    box-shadow: 0 30px 80px rgba(0,0,0,.7);
+  }
+  .pause-card .title { text-align: center; margin-bottom: 2px; }
+  .pause-card .sub { font-size: 11px; letter-spacing: 3px; opacity: .5; text-align: center; margin-bottom: 10px; }
+  .pause-card .set-row:first-of-type { border-top: none; }
+  .pause-card .btn { font-size: 15px; padding: 14px 18px; }
   .set-actions { display: flex; gap: 10px; margin-top: 18px; }
   .set-actions .btn { margin-top: 0; flex: 1; padding: 14px 10px; font-size: 14px; }
   .btn.ghost {
@@ -647,10 +664,15 @@
     </div>
 
     <div class="set-row">
-      <div><div class="set-label">Graphics quality</div><div class="set-hint">Low turns off blur effects</div></div>
+      <div><div class="set-label">Graphics quality</div><div class="set-hint" id="quality-hint">High adds bloom and anti-aliasing</div></div>
       <div class="seg" id="seg-quality">
-        <button data-v="high">High</button><button data-v="low">Low</button>
+        <button data-v="low">Low</button><button data-v="medium">Med</button><button data-v="high">High</button>
       </div>
+    </div>
+
+    <div class="set-row">
+      <div><div class="set-label">Shadows</div><div class="set-hint">Soft contact shadows on the ground</div></div>
+      <button class="sw" id="sw-shadows"></button>
     </div>
 
     <div class="set-row">
@@ -696,8 +718,28 @@
 
 <!-- Pause overlay -->
 <div class="overlay hidden" id="paused">
-  <div class="title" style="font-size: clamp(30px, 6vw, 60px);">PAUSED</div>
-  <button class="btn" id="btn-resume">RESUME</button>
+  <div class="pause-card">
+    <div class="title" style="font-size: clamp(28px, 5.4vw, 54px);">PAUSED</div>
+    <div class="sub">GRAPHICS</div>
+    <div class="set-row">
+      <div><div class="set-label">Quality</div><div class="set-hint" id="pq-hint">High adds bloom + anti-aliasing</div></div>
+      <div class="seg" id="pseg-quality">
+        <button data-v="low">Low</button><button data-v="medium">Med</button><button data-v="high">High</button>
+      </div>
+    </div>
+    <div class="set-row">
+      <div><div class="set-label">Shadows</div><div class="set-hint">Soft contact shadows under cars and scenery</div></div>
+      <button class="sw" id="psw-shadows"></button>
+    </div>
+    <div class="set-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+      <div><div class="set-label">World</div><div class="set-hint">Time of day — changes live</div></div>
+      <div class="theme-swatches" id="ptheme-swatches"></div>
+    </div>
+    <div class="set-actions">
+      <button class="btn ghost" id="btn-p-settings">⚙ MORE</button>
+      <button class="btn" id="btn-resume" style="margin-top:0;">RESUME</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1069,6 +1111,9 @@ uniform float uFogMix;    // 0 = no fog (ground shadows), 1 = normal
 uniform float uShadow;    // 1 = ground-shadow pass (radial alpha from vCol.r)
 uniform sampler2D uNoise; // tileable procedural detail texture
 uniform float uDetail;    // 0..1 strength of world-space surface grain
+uniform vec3 uRoadA;      // tarmac band colours (to recognise road fragments)
+uniform vec3 uRoadB;
+uniform float uWet;       // 0..1 wet-road sky reflection (themes' roadShine)
 
 void main() {
   vec3 N = normalize(vNrm);
@@ -1134,6 +1179,17 @@ void main() {
   // hero fill: a gentle lamp on the player car so it never reads as a black
   // blob at night (it is backlit by the default sun direction)
   col += base * uHero;
+
+  // wet tarmac: reflect the sky off the road at grazing angles, so rain and
+  // dusk themes get a glossy sheen that follows the sun and curve
+  if (uWet > 0.001) {
+    float onRoad = step(distance(vCol, uRoadA), 0.035) + step(distance(vCol, uRoadB), 0.035);
+    if (onRoad > 0.5 && N.y > 0.5) {
+      float fr = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
+      vec3 skyRef = mix(uSkyBot, uSkyTop, 0.35);
+      col += skyRef * uWet * (0.10 + 0.55 * fr);
+    }
+  }
 
   // headlights: a soft cone from the car, faded with distance and spread
   if (uHeadI > 0.001) {
@@ -1283,9 +1339,88 @@ void main() {
   outColor = vec4(col, 1.0);
 }`;
 
+// Quarter-res bloom: bright-pass + blur + composite, all in one pass (the
+// bright texture is sampled with a wide 9-tap blur). Written to screen.
+const POST_VS = `#version 300 es
+out vec2 vUV;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUV = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const POST_FS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 outColor;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform float uBloomAmt;
+uniform float uVignette;
+uniform float uExposure;
+uniform float uTone;     // 0 = straight output (low quality), 1 = tonemapped
+
+vec3 tonemap(vec3 c) {
+  // gentle filmic shoulder: keeps highlights from clipping but leaves mids alone
+  vec3 x = max(c, 0.0) * uExposure;
+  vec3 t = x / (1.0 + x * 0.42);
+  return mix(x, t * 1.18, 0.55);
+}
+
+void main() {
+  vec3 c = texture(uScene, vUV).rgb;
+  if (uTone > 0.5) c = tonemap(c);
+  if (uBloomAmt > 0.001) c += texture(uBloom, vUV).rgb * uBloomAmt;
+  if (uVignette > 0.001) {
+    vec2 q = vUV - 0.5;
+    float v = smoothstep(0.92, 0.28, length(q * vec2(1.05, 1.25)));
+    c *= mix(1.0 - uVignette * 0.55, 1.0, v);
+  }
+  outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+// Bright-pass + blur at quarter resolution.
+const BLOOM_VS = `#version 300 es
+out vec2 vUV;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUV = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const BLOOM_FS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 outColor;
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+void main() {
+  // 9-tap cross blur; only samples above the threshold are kept, so only
+  // sun, headlights, lamps and bright paint bloom
+  vec3 acc = vec3(0.0);
+  float wsum = 0.0;
+  for (int i = -4; i <= 4; i++) {
+    float w = 1.0 - abs(float(i)) / 5.0;
+    vec3 s = texture(uScene, vUV + vec2(float(i) * uTexel.x * 2.2, 0.0)).rgb;
+    vec3 s2 = texture(uScene, vUV + vec2(0.0, float(i) * uTexel.y * 2.2)).rgb;
+    vec3 m = max(s, s2);
+    acc += m * w; wsum += w;
+  }
+  vec3 c = acc / wsum;
+  float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  // knee high enough that sunlit tarmac and headlight pools do not bloom,
+  // only the sun/moon disc, lamps and nitro flame
+  float k = smoothstep(0.80, 1.25, lum);
+  outColor = vec4(c * k, 1.0);
+}`;
+
 let gl = null, glOK = false;
 let progMain = null, progSky = null, skyVAO = null;
 let locMain = {}, locSky = {};
+let progPost = null, progBloom = null, locPost = {}, locBloom = {};
+let postFbo = null, postTex = null, postRbo = null, postW = 0, postH = 0;
+let msaaFbo = null, msaaRboColor = null, msaaRboDepth = null, msaaSamples = 0;
+let bloomFbo = null, bloomTex = null, bloomW = 0, bloomH = 0;
 
 function initGL(canvas) {
   gl = canvas.getContext("webgl2", {
@@ -1321,17 +1456,40 @@ function initGL(canvas) {
     return p;
   };
 
+  // link a program with no vertex attributes (gl_VertexID only)
+  const linkNoAttr = (vs, fs) => {
+    const v = compile(gl.VERTEX_SHADER, vs), f = compile(gl.FRAGMENT_SHADER, fs);
+    if (!v || !f) return null;
+    const p = gl.createProgram();
+    gl.attachShader(p, v); gl.attachShader(p, f); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.error("link:", gl.getProgramInfoLog(p)); return null;
+    }
+    return p;
+  };
+
   progMain = link(VS, FS);
   progSky = link(SKY_VS, SKY_FS);
   if (!progMain || !progSky) { glOK = false; return false; }
+  // post-processing needs no vertex attributes (full-screen triangle trick)
+  progPost = linkNoAttr(POST_VS, POST_FS);
+  progBloom = linkNoAttr(BLOOM_VS, BLOOM_FS);
 
-  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow","uNoise","uDetail"])
+  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow","uNoise","uDetail","uRoadA","uRoadB","uWet"])
     locMain[n] = gl.getUniformLocation(progMain, n);
   for (const n of ["uSkyTop","uSkyBot","uHorizon","uSunDir","uSunCol","uSunSize","uSunGlow","uStars","uRes","uTime","uMoon","uCamFwd","uCamRight","uCamUp","uTanHalf","uAspect","uClouds","uCloudCol","uCloudShade"])
     locSky[n] = gl.getUniformLocation(progSky, n);
+  for (const n of ["uScene","uBloom","uBloomAmt","uVignette","uExposure","uTone"])
+    locPost[n] = gl.getUniformLocation(progPost, n);
+  for (const n of ["uScene","uTexel"])
+    locBloom[n] = gl.getUniformLocation(progBloom, n);
 
   skyVAO = gl.createVertexArray();
   buildNoiseTexture();
+  msaaSamples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
+  // a fresh context means every old FBO handle is stale
+  postFbo = postTex = postRbo = msaaFbo = msaaRboColor = msaaRboDepth = bloomFbo = bloomTex = null;
+  postW = postH = bloomW = bloomH = 0;
   gl.enable(gl.DEPTH_TEST);
   gl.disable(gl.CULL_FACE);
   glOK = true;
@@ -2493,6 +2651,13 @@ function render3D(dt) {
   const now = performance.now() / 1000;
 
   fitGLViewport();
+  const q = quality();
+  const wantPost = q.post;
+  const usePost = wantPost && ensureTargets(canvas.width, canvas.height);
+
+  // direct-to-canvas (Low) or into the offscreen target (Medium / High)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, usePost ? (msaaFbo || postFbo) : null);
+  gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -2550,9 +2715,13 @@ function render3D(dt) {
   gl.uniform1f(locMain.uFogDensity, LIGHT.fogDensity);
   gl.uniform3fv(locMain.uSkyTop, LIGHT.skyTop);
   gl.uniform3fv(locMain.uSkyBot, LIGHT.skyBot);
+  // wet-road reflection: themes with roadShine > 0.05 get a glossy tarmac
+  gl.uniform3fv(locMain.uRoadA, hex3(PAL.road.light));
+  gl.uniform3fv(locMain.uRoadB, hex3(PAL.road.dark));
+  gl.uniform1f(locMain.uWet, q.wet ? (PAL.roadShine || 0) : 0);
 
   // headlights come on as the world gets dark
-  const nightI = PAL.stars > 0.5 ? 1.0 : (PAL.theme === "sunset" ? 0.45 : (PAL.theme === "rain" ? 0.5 : 0.15));
+  const nightI = PAL.stars > 0.5 ? 0.72 : (PAL.theme === "sunset" ? 0.42 : (PAL.theme === "rain" ? 0.46 : 0.15));
   const ppos = playerWorldPos();
   gl.uniform3f(locMain.uHeadPos, ppos[0], ppos[1] + 62, ppos[2] - 120);
   gl.uniform3f(locMain.uHeadDir, 0, -0.13, 1);
@@ -2598,6 +2767,47 @@ function render3D(dt) {
 
   // rain / snow overlay
   drawWeather3D(dt);
+
+  // ---------- resolve + post-process to the canvas ----------
+  if (usePost) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    if (msaaFbo) {
+      // blit the multisampled colour into the resolve texture
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, postFbo);
+      gl.blitFramebuffer(0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    // bloom: bright-pass the resolved image into the quarter-res target
+    if (q.bloom) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFbo);
+      gl.viewport(0, 0, bloomW, bloomH);
+      gl.useProgram(progBloom);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, postTex);
+      gl.uniform1i(locBloom.uScene, 0);
+      gl.uniform2f(locBloom.uTexel, 1 / postW, 1 / postH);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    // composite to the canvas
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(progPost);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, postTex);
+    gl.uniform1i(locPost.uScene, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, bloomTex);
+    gl.uniform1i(locPost.uBloom, 1);
+    gl.uniform1f(locPost.uBloomAmt, q.bloom ? (PAL.theme === "night" ? 0.40 : 0.34) : 0);
+    gl.uniform1f(locPost.uVignette, q.vignette ? (PAL.vignette || 0.3) : 0);
+    gl.uniform1f(locPost.uExposure, PAL.theme === "night" ? 1.12 : (PAL.theme === "sunset" ? 1.04 : 1.0));
+    gl.uniform1f(locPost.uTone, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.enable(gl.DEPTH_TEST);
+  }
 }
 
 function setCommon(emissive, specular, env, hero) {
@@ -2611,7 +2821,9 @@ function setCommon(emissive, specular, env, hero) {
 }
 
 // Strength of the world-space grain for subsequent draws (0 = texture off).
-function setDetail(v) { gl.uniform1f(locMain.uDetail, v); }
+// detailScale lets the quality setting thin the grain out on weak GPUs.
+let detailScale = 1;
+function setDetail(v) { gl.uniform1f(locMain.uDetail, v * detailScale); }
 
 function bindAndDraw(mesh) {
   if (!mesh || !mesh.count) return;
@@ -2632,6 +2844,7 @@ function drawAt(mesh, model, emissive, spec, env) {
 // they never occlude the objects standing on them.
 function drawGroundShadows(pz) {
   if (!shadowMesh) return;
+  if (!quality().shadows) return;
   const L = trackLength;
   setCommon(1, 0, 0, 0);          // unlit black, straight from vertex colour
   setDetail(0);
@@ -2855,6 +3068,134 @@ function buildFlameMesh() {
   flameMesh = makeBuf(out);
 }
 
+// ============================================================
+//  POST-PROCESSING TARGETS
+//  The world renders into an offscreen colour+depth FBO (4x MSAA when the
+//  quality setting asks for it), is resolved, then a full-screen pass adds
+//  bloom, a gentle filmic tone curve and the theme vignette before the
+//  result is blitted to the canvas.
+// ============================================================
+function freeTargets() {
+  if (postFbo) gl.deleteFramebuffer(postFbo);
+  if (postTex) gl.deleteTexture(postTex);
+  if (postRbo) gl.deleteRenderbuffer(postRbo);
+  if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
+  if (msaaRboColor) gl.deleteRenderbuffer(msaaRboColor);
+  if (msaaRboDepth) gl.deleteRenderbuffer(msaaRboDepth);
+  if (bloomFbo) gl.deleteFramebuffer(bloomFbo);
+  if (bloomTex) gl.deleteTexture(bloomTex);
+  postFbo = postTex = postRbo = msaaFbo = msaaRboColor = msaaRboDepth = bloomFbo = bloomTex = null;
+  postW = postH = bloomW = bloomH = 0;
+}
+
+function ensureTargets(w, h) {
+  if (!progPost || !progBloom) return false;
+  if (postFbo && postW === w && postH === h) return true;
+  freeTargets();
+  postW = w; postH = h;
+
+  postTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, postTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  postFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, postFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, postTex, 0);
+
+  // 4x MSAA when available and the user has not asked for Low quality
+  const wantMSAA = quality().msaa && msaaSamples >= 2;
+  if (wantMSAA) {
+    msaaFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+    msaaRboColor = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaRboColor);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, msaaSamples, gl.RGBA8, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msaaRboColor);
+    msaaRboDepth = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaRboDepth);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, msaaSamples, gl.DEPTH_COMPONENT24, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaaRboDepth);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      // multisampled FBO unsupported on this driver: fall back to plain FBO
+      freeTargets();
+      postW = w; postH = h;
+      return ensureTargetsNoMSAA(w, h);
+    }
+  } else {
+    // depth for the non-MSAA path lives in a renderbuffer
+    gl.bindFramebuffer(gl.FRAMEBUFFER, postFbo);
+    postRbo = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, postRbo);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, postRbo);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      freeTargets();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return false;
+    }
+  }
+
+  // quarter-res bloom target
+  bloomW = Math.max(8, Math.round(w / 4));
+  bloomH = Math.max(8, Math.round(h / 4));
+  bloomTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, bloomTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, bloomW, bloomH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  bloomFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, bloomTex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    freeTargets();
+    return false;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return true;
+}
+
+// No-MSAA fallback: single colour texture + depth renderbuffer.
+function ensureTargetsNoMSAA(w, h) {
+  postW = w; postH = h;
+  postTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, postTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  postFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, postFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, postTex, 0);
+  postRbo = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, postRbo);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, postRbo);
+  bloomW = Math.max(8, Math.round(w / 4));
+  bloomH = Math.max(8, Math.round(h / 4));
+  bloomTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, bloomTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, bloomW, bloomH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  bloomFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, bloomTex, 0);
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (!ok) freeTargets();
+  return ok;
+}
+
 // Dynamic resolution: if the device drops frames the backing store shrinks
 // (and grows back when there is headroom). Phones get a lower ceiling so the
 // GPU has something left for the game.
@@ -2867,8 +3208,11 @@ function fitGLViewport() {
   const baseCap = cssW < 700 ? 1.75 : 2;
   // never render wider than ~1920 px or taller than ~1200 px
   const bound = Math.min(baseCap, 1920 / cssW, 1200 / cssH);
-  const w = Math.max(320, Math.floor(cssW * dpr * Math.min(renderScale, bound)));
-  const h = Math.max(180, Math.floor(cssH * dpr * Math.min(renderScale, bound)));
+  // the quality tier caps the backing-store resolution as well
+  const qres = (typeof quality === "function" ? quality().res : 1) || 1;
+  const sc = Math.min(renderScale * qres, bound);
+  const w = Math.max(320, Math.floor(cssW * dpr * sc));
+  const h = Math.max(180, Math.floor(cssH * dpr * sc));
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w; canvas.height = h;
   }
@@ -3435,7 +3779,8 @@ function toggleMute() {
 // ============================================================
 const DEFAULT_SETTINGS = {
   theme: "day",        // day | sunset | night | rain | snow
-  quality: "high",     // high | low
+  quality: "high",     // low | medium | high
+  shadows: true,       // soft contact shadows under cars and scenery
   sound: true,
   music: true,
   haptics: true,
@@ -3449,6 +3794,20 @@ const DIFFICULTY = {
   normal: { label: "Normal", traffic: 1.00, speedMul: 1.00, trafficSpeed: 1.00, scoreMul: 1.00 },
   hard:   { label: "Hard",   traffic: 1.35, speedMul: 1.10, trafficSpeed: 1.12, scoreMul: 1.45 },
 };
+
+// Graphics quality tiers. Low renders straight to the canvas (no post pass);
+// Medium adds the tonemap + wet road + vignette; High adds 4x MSAA, bloom and
+// the full-strength procedural grain.
+const QUALITY = {
+  low:    { label: "Low",    post: false, msaa: false, bloom: false, vignette: false, wet: false, detail: 0.45, shadows: true,  res: 0.75 },
+  medium: { label: "Medium", post: true,  msaa: false, bloom: false, vignette: true,  wet: true,  detail: 0.8,  shadows: true,  res: 0.9 },
+  high:   { label: "High",   post: true,  msaa: true,  bloom: true,  vignette: true,  wet: true,  detail: 1.0,  shadows: true,  res: 1.0 },
+};
+function quality() {
+  const q = QUALITY[settings.quality] || QUALITY.high;
+  if (settings.shadows === false) return Object.assign({}, q, { shadows: false });
+  return q;
+}
 
 let settings = Object.assign({}, DEFAULT_SETTINGS);
 
@@ -3473,7 +3832,16 @@ function applySettings() {
   muted = !settings.sound;
   // difficulty affects traffic density on the next race
   if (state === STATE.MENU) resetCars();
-  document.body.classList.toggle("lowq", settings.quality === "low");
+  const q = quality();
+  document.body.classList.toggle("lowq", !q.post);
+  detailScale = q.detail;
+  // a quality change may add/remove MSAA or the bloom target: drop the old
+  // render targets so the next frame rebuilds them for the new tier
+  const sig = (q.msaa ? "m" : "") + (q.bloom ? "b" : "") + (q.post ? "p" : "");
+  if (sig !== appliedTierSig) {
+    appliedTierSig = sig;
+    if (typeof glOK !== "undefined" && glOK && typeof freeTargets === "function") freeTargets();
+  }
   const fps = document.getElementById("fps-badge");
   if (fps) fps.style.display = settings.showFps ? "block" : "none";
 }
@@ -3484,6 +3852,8 @@ function buzz(ms) {
   if (!settings.haptics) return;
   if (navigator.vibrate) { try { navigator.vibrate(ms); } catch (err) {} }
 }
+
+let appliedTierSig = "";
 
 // ---------- HUD ----------
 const $ = (id) => document.getElementById(id);
@@ -3575,6 +3945,7 @@ function finishCrash() {
 function togglePause() {
   if (state === STATE.RACING || state === STATE.COUNTDOWN) {
     state = STATE.PAUSED;
+    renderPauseUI();
     $("paused").classList.remove("hidden");
   } else if (state === STATE.PAUSED) {
     state = STATE.RACING;
@@ -3632,7 +4003,7 @@ function renderSettingsUI() {
   }
   // switches
   const switches = {
-    "sw-sound": "sound", "sw-haptics": "haptics",
+    "sw-sound": "sound", "sw-haptics": "haptics", "sw-shadows": "shadows",
     "sw-shake": "cameraShake", "sw-fps": "showFps",
   };
   for (const [id, field] of Object.entries(switches)) {
@@ -3652,7 +4023,63 @@ function renderSettingsUI() {
     const d = diff();
     dh.textContent = d.label + " — traffic ×" + d.traffic.toFixed(2) + ", score ×" + d.scoreMul.toFixed(2);
   }
+  const qh = document.getElementById("quality-hint");
+  if (qh) {
+    const q = QUALITY[settings.quality] || QUALITY.high;
+    qh.textContent = q.bloom ? "High adds bloom and anti-aliasing"
+      : (q.post ? "Medium adds wet road and vignette" : "Low renders straight to screen");
+  }
 }
+
+// ---------- Pause-card graphics controls ----------
+function renderPauseUI() {
+  const seg = document.getElementById("pseg-quality");
+  if (seg) {
+    for (const btn of seg.querySelectorAll("button")) {
+      btn.classList.toggle("on", settings.quality === btn.dataset.v);
+      btn.onclick = () => {
+        settings.quality = btn.dataset.v;
+        saveSettings(); applySettings(); renderSettingsUI(); renderPauseUI();
+        buzz(12);
+      };
+    }
+  }
+  const sh = document.getElementById("psw-shadows");
+  if (sh) {
+    sh.classList.toggle("on", settings.shadows !== false);
+    sh.onclick = () => {
+      settings.shadows = settings.shadows === false;
+      saveSettings(); applySettings(); renderSettingsUI(); renderPauseUI();
+      buzz(12);
+    };
+  }
+  const hint = document.getElementById("pq-hint");
+  if (hint) {
+    const q = QUALITY[settings.quality] || QUALITY.high;
+    hint.textContent = q.bloom ? "High adds bloom + anti-aliasing"
+      : (q.post ? "Medium adds wet road and vignette" : "Low renders straight to screen");
+  }
+  const wrap = document.getElementById("ptheme-swatches");
+  if (wrap) {
+    wrap.innerHTML = "";
+    for (const key of Object.keys(THEME_SWATCH_META)) {
+      const meta = THEME_SWATCH_META[key];
+      const b = document.createElement("button");
+      b.className = "swatch" + (settings.theme === key ? " on" : "");
+      b.style.background = meta.grad;
+      b.title = meta.label;
+      b.setAttribute("aria-label", meta.label);
+      b.onclick = () => {
+        settings.theme = key;
+        saveSettings(); applySettings(); renderSettingsUI(); renderPauseUI();
+        buzz(12);
+      };
+      wrap.appendChild(b);
+    }
+  }
+}
+const pauseSettingsBtn = document.getElementById("btn-p-settings");
+if (pauseSettingsBtn) pauseSettingsBtn.onclick = openSettings;
 
 let settingsAutoPaused = false, settingsOpenedFromPause = false;
 function openSettings() {

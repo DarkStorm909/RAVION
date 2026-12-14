@@ -35,6 +35,14 @@ python3 -m http.server 8080
   that bends and climbs. Lighting is per-vertex with hemispheric ambient, a key
   light, specular highlights and sky reflection on the car paint. Every car
   and tree casts a soft contact shadow on the ground.
+- **Procedural surface texture** — a tileable noise atlas is generated on the
+  CPU at startup and sampled triplanar in world space by the fragment shader,
+  so grass, tarmac and snow have grain, wear streaks and patchy variation with
+  zero UVs and no image files. Detail fades with distance so far terrain stays
+  calm.
+- **Cars follow the road** — every car (player and traffic) sits on the road
+  surface, pitches with the hill and yaws with the bend, so the tarmac never
+  clips through the model; the body also rolls into corners.
 - **Detailed models** — car bodies are lofted from chamfered cross-sections
   (so the flanks and shoulders catch light) with a glass greenhouse, painted
   roof, dark wheel arches, five-spoke wheels, bumpers, grille and glowing

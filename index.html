@@ -676,6 +676,13 @@
     </div>
 
     <div class="set-row">
+      <div><div class="set-label">Camera</div><div class="set-hint" id="cam-hint">Classic follow cam</div></div>
+      <div class="seg" id="seg-camera">
+        <button data-v="chase">Chase</button><button data-v="far">Far</button><button data-v="hood">Hood</button>
+      </div>
+    </div>
+
+    <div class="set-row">
       <div><div class="set-label">Difficulty</div><div class="set-hint" id="diff-hint">Traffic density &amp; speed</div></div>
       <div class="seg" id="seg-diff">
         <button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="hard">Hard</button>
@@ -734,6 +741,12 @@
     <div class="set-row" style="flex-direction:column; align-items:stretch; gap:8px;">
       <div><div class="set-label">World</div><div class="set-hint">Time of day — changes live</div></div>
       <div class="theme-swatches" id="ptheme-swatches"></div>
+    </div>
+    <div class="set-row">
+      <div><div class="set-label">Camera</div><div class="set-hint" id="pcam-hint">Classic follow cam</div></div>
+      <div class="seg" id="pseg-camera">
+        <button data-v="chase">Chase</button><button data-v="far">Far</button><button data-v="hood">Hood</button>
+      </div>
     </div>
     <div class="set-actions">
       <button class="btn ghost" id="btn-p-settings">⚙ MORE</button>
@@ -1173,6 +1186,15 @@ void main() {
   vec3 H = normalize(uSunDir + V);
   float spec = pow(max(dot(N, H), 0.0), 48.0) * uSpecular;
   col += uSunCol * spec;
+
+  // clearcoat: a second, much tighter lobe so paint and glass read glossy
+  float spec2 = pow(max(dot(N, H), 0.0), 180.0) * uSpecular;
+  col += uSunCol * spec2 * 0.5;
+
+  // rim / backlight: catches silhouettes when the sun sits behind the subject
+  float back = clamp(dot(uSunDir, -V), 0.0, 1.0);
+  float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5) * back;
+  col += uSunCol * rim * (0.07 + 0.28 * uSpecular);
 
   col = mix(col, base, uEmissive);
 
@@ -1707,38 +1729,38 @@ function updateLighting() {
 
   if (night) {
     LIGHT.sunDir = norm([-0.20, 0.30, 0.93]);
-    LIGHT.sunCol = [0.30, 0.36, 0.52];
-    LIGHT.ambTop = [0.29, 0.35, 0.52];
-    LIGHT.ambBot = [0.17, 0.19, 0.27];
+    LIGHT.sunCol = [0.34, 0.41, 0.60];
+    LIGHT.ambTop = [0.30, 0.37, 0.55];
+    LIGHT.ambBot = [0.15, 0.17, 0.26];
     LIGHT.sunSize = 0.030; LIGHT.sunGlow = 0.14; LIGHT.stars = 1; LIGHT.moon = 1;
     LIGHT.clouds = 0.30; LIGHT.cloudCol = [0.24, 0.30, 0.44]; LIGHT.cloudShade = [0.12, 0.16, 0.26];
   } else if (dusk) {
-    LIGHT.sunDir = norm([-0.10, 0.13, 0.98]);
-    LIGHT.sunCol = [0.95, 0.55, 0.32];
-    LIGHT.ambTop = [0.26, 0.21, 0.30];
-    LIGHT.ambBot = [0.14, 0.10, 0.11];
+    LIGHT.sunDir = norm([-0.10, 0.17, 0.98]);
+    LIGHT.sunCol = [1.08, 0.58, 0.30];
+    LIGHT.ambTop = [0.31, 0.24, 0.34];
+    LIGHT.ambBot = [0.21, 0.13, 0.10];
     LIGHT.sunSize = 0.055; LIGHT.sunGlow = 0.55; LIGHT.stars = 0; LIGHT.moon = 0;
     LIGHT.clouds = 0.55; LIGHT.cloudCol = [1.0, 0.62, 0.44]; LIGHT.cloudShade = [0.52, 0.30, 0.40];
   } else if (overcast) {
     LIGHT.sunDir = norm([0.25, 0.85, 0.2]);
-    LIGHT.sunCol = [0.46, 0.50, 0.56];
-    LIGHT.ambTop = [0.30, 0.34, 0.40];
-    LIGHT.ambBot = [0.16, 0.18, 0.20];
+    LIGHT.sunCol = [0.52, 0.56, 0.62];
+    LIGHT.ambTop = [0.34, 0.38, 0.45];
+    LIGHT.ambBot = [0.19, 0.21, 0.23];
     LIGHT.sunSize = 0.0; LIGHT.sunGlow = 0.20; LIGHT.stars = 0; LIGHT.moon = 0;
     LIGHT.clouds = 0.92; LIGHT.cloudCol = [0.56, 0.62, 0.70]; LIGHT.cloudShade = [0.28, 0.34, 0.42];
   } else {
-    LIGHT.sunDir = norm([-0.34, 0.30, 0.88]);
-    LIGHT.sunCol = [0.86, 0.82, 0.72];
-    LIGHT.ambTop = [0.30, 0.36, 0.44];
-    LIGHT.ambBot = [0.15, 0.16, 0.15];
+    LIGHT.sunDir = norm([-0.34, 0.44, 0.83]);
+    LIGHT.sunCol = [1.00, 0.95, 0.84];
+    LIGHT.ambTop = [0.33, 0.39, 0.49];
+    LIGHT.ambBot = [0.17, 0.18, 0.17];
     LIGHT.sunSize = 0.034; LIGHT.sunGlow = 0.20; LIGHT.stars = 0; LIGHT.moon = 0;
     LIGHT.clouds = 0.55; LIGHT.cloudCol = [1.0, 1.0, 1.0]; LIGHT.cloudShade = [0.78, 0.85, 0.95];
   }
 
   // snow brightens the ground bounce
   if (t === THEMES.snow) {
-    LIGHT.ambBot = [0.38, 0.42, 0.48];
-    LIGHT.ambTop = [0.34, 0.39, 0.46];
+    LIGHT.ambBot = [0.40, 0.44, 0.50];
+    LIGHT.ambTop = [0.36, 0.41, 0.48];
     LIGHT.sunCol = [0.72, 0.74, 0.78];
     LIGHT.sunDir = norm([-0.26, 0.34, 0.90]);
     LIGHT.clouds = 0.72; LIGHT.cloudCol = [0.97, 0.98, 1.0]; LIGHT.cloudShade = [0.74, 0.80, 0.88];
@@ -1940,9 +1962,74 @@ function discFace(out, x, cy, cz, r, dir, col) {
   }
 }
 
+// Ring (annulus) facing +X or -X at (x, cy, cz), inner radius r0, outer r1
+function ringFace(out, x, cy, cz, r0, r1, dir, col) {
+  const seg = 20, n = [dir, 0, 0];
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    quad(out,
+      [x, cy + c0 * r0, cz + s0 * r0],
+      [x, cy + c0 * r1, cz + s0 * r1],
+      [x, cy + c1 * r1, cz + s1 * r1],
+      [x, cy + c1 * r0, cz + s1 * r0], col, n);
+  }
+}
+
+// Cylinder along Z from z to z+len, centred on (x, y); open end gets a dark cap
+function cylZ(out, x, y, z, r, len, seg, col, capCol) {
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const n = norm([c0, s0, 0.15]);
+    const p00 = [x + c0 * r, y + s0 * r, z];
+    const p10 = [x + c1 * r, y + s1 * r, z];
+    const p01 = [x + c0 * r, y + s0 * r, z + len];
+    const p11 = [x + c1 * r, y + s1 * r, z + len];
+    tri(out, p00, p10, p11, col, n);
+    tri(out, p00, p11, p01, col, n);
+  }
+  const cc = capCol || col;
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+    tri(out, [x, y, z + len],
+      [x + Math.cos(a0) * r, y + Math.sin(a0) * r, z + len],
+      [x + Math.cos(a1) * r, y + Math.sin(a1) * r, z + len], cc, [0, 0, 1]);
+  }
+}
+
+// Lamp: dark bezel box with an inset bright lens proud of it.
+// dir: -1 = front of car (lens faces -Z), +1 = rear (lens faces +Z).
+function lampZ(out, x, yb, z, w, h, d, bezel, lens, dir) {
+  const b = [];
+  boxMesh(b, w, h, d, bezel, bezel);
+  xlate(b, x, yb, z);
+  out.push(...b);
+  const l = [];
+  boxMesh(l, w * 0.8, h * 0.58, d * 0.5, lens, lens);
+  xlate(l, x, yb + h * 0.21, z + dir * d * 0.3);
+  out.push(...l);
+}
+
+// Grille: recessed dark frame with `n` horizontal bars, proud by dir (+/- Z)
+function grilleZ(out, x, yb, z, w, h, dir, frame, bar) {
+  const g = [];
+  boxMesh(g, w, h, 0.3, frame, frame);
+  xlate(g, x, yb, z);
+  out.push(...g);
+  for (let i = 0; i < 3; i++) {
+    const b = [];
+    boxMesh(b, w * 0.9, h * 0.14, 0.36, bar, bar);
+    xlate(b, x, yb + h * (0.16 + i * 0.28), z + dir * 0.05);
+    out.push(...b);
+  }
+}
+
 // One wheel: smooth-shaded tyre tread, sidewall, rim face and hub, outer side only.
+// One wheel: rounded tyre carcass, dark barrel, polished lip, ten slim
+// spokes, hub cap and lug nuts — reads as a real wheel from any distance.
 function wheelAt(out, cx, cz, R, w, tyre, rim, hub) {
-  const seg = 16, hw = w / 2, cy = R;
+  const seg = 18, hw = w / 2, cy = R;
   for (let i = 0; i < seg; i++) {
     const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
     const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
@@ -1958,23 +2045,27 @@ function wheelAt(out, cx, cz, R, w, tyre, rim, hub) {
   const dir = cx >= 0 ? 1 : -1;
   const fx = cx + dir * (hw + 0.02);
   discFace(out, fx, cy, cz, R * 0.99, dir, tyre);                 // sidewall
-  discFace(out, fx + dir * 0.04, cy, cz, R * 0.60, dir, rim);     // rim face
-  // five dark spoke gaps cut across the rim so it reads as a wheel
-  for (let s = 0; s < 5; s++) {
-    const a = (s / 5) * Math.PI * 2 + 0.3;
-    const c0 = Math.cos(a - 0.16), s0 = Math.sin(a - 0.16);
-    const c1 = Math.cos(a + 0.16), s1 = Math.sin(a + 0.16);
-    const x = fx + dir * 0.06, r0 = R * 0.20, r1 = R * 0.54;
-    tri(out,
+  discFace(out, fx + dir * 0.03, cy, cz, R * 0.70, dir, hub);      // dark barrel
+  ringFace(out, fx + dir * 0.05, cy, cz, R * 0.62, R * 0.77, dir, rim); // polished lip
+  // ten slim spokes from hub to lip; the dark barrel shows through the gaps
+  for (let s = 0; s < 10; s++) {
+    const a = (s / 10) * Math.PI * 2, g = 0.16;
+    const c0 = Math.cos(a - g), s0 = Math.sin(a - g);
+    const c1 = Math.cos(a + g), s1 = Math.sin(a + g);
+    const x = fx + dir * 0.055, r0 = R * 0.17, r1 = R * 0.64;
+    quad(out,
       [x, cy + c0 * r0, cz + s0 * r0],
       [x, cy + c0 * r1, cz + s0 * r1],
-      [x, cy + c1 * r1, cz + s1 * r1], tyre, [dir, 0, 0]);
-    tri(out,
-      [x, cy + c0 * r0, cz + s0 * r0],
       [x, cy + c1 * r1, cz + s1 * r1],
-      [x, cy + c1 * r0, cz + s1 * r0], tyre, [dir, 0, 0]);
+      [x, cy + c1 * r0, cz + s1 * r0], rim, [dir, 0, 0]);
   }
-  discFace(out, fx + dir * 0.09, cy, cz, R * 0.22, dir, hub);     // hub cap
+  discFace(out, fx + dir * 0.07, cy, cz, R * 0.20, dir, hub);      // hub cap
+  for (let s = 0; s < 5; s++) {                                     // lug nuts
+    const a = (s / 5) * Math.PI * 2 + 0.4;
+    discFace(out, fx + dir * 0.075,
+      cy + Math.cos(a) * R * 0.27, cz + Math.sin(a) * R * 0.27,
+      R * 0.05, dir, tyre);
+  }
 }
 
 // Cross-section of a lofted body: 8 points, chamfered corners.
@@ -2023,20 +2114,25 @@ function buildCarMesh(body, paint, glowLights) {
   const P = hex3(paint);
   const topC = hex3(paint, 1.10);
   const dark = hex3(paint, 0.68);
+  const seam = hex3(paint, 0.42);        // panel gaps read as darker paint
   const glass = [0.08, 0.12, 0.19];
   const glassTop = [0.15, 0.22, 0.33];
   const trimC = hex3("#1a1d24");
+  const trimDeep = hex3("#0e1014");
+  const lampDark = hex3("#0b0d11");
   const tyre = hex3("#14161b");
-  const rim = hex3("#8e98a6");
-  const hub = hex3("#343a46");
+  const rim = hex3("#9ba5b3");
+  const hub = hex3("#2f3540");
   const tailCol = glowLights ? hex3("#ff5a4e", 1.7) : hex3("#cf3a30");
+  const tailDim = glowLights ? hex3("#ff9a86", 1.2) : hex3("#e8635a");
   const headCol = glowLights ? hex3("#fff4d4", 1.45) : hex3("#e6ecf4");
+  const amber = hex3("#ffb347");
   const chrome = hex3("#c9d2dc");
+  const plateC = hex3("#dde3ea");
 
-  let bodySl, cabinSl = null, roofSl = null, wheelZ, wheelR, wheelW, hl;
+  let bodySl, cabinSl = null, roofSl = null, wheelZ, wheelR, wheelW;
 
   if (body === "truck") {
-    hl = 12.5;
     bodySl = [
       { z: -12.5, w: 3.5, y0: 1.7, y1: 3.3, c: 0.55 },
       { z: -11.6, w: 4.5, y0: 1.3, y1: 4.2, c: 0.7 },
@@ -2057,7 +2153,6 @@ function buildCarMesh(body, paint, glowLights) {
     wheelZ = [-9.0, 6.8];
     wheelR = 1.72; wheelW = 1.55;
   } else if (body === "van") {
-    hl = 11.5;
     bodySl = [
       { z: -11.5, w: 3.4, y0: 1.7, y1: 3.4, c: 0.55 },
       { z: -10.6, w: 4.5, y0: 1.3, y1: 4.3, c: 0.72 },
@@ -2070,12 +2165,13 @@ function buildCarMesh(body, paint, glowLights) {
     wheelZ = [-7.1, 7.3];
     wheelR = 1.62; wheelW = 1.45;
   } else if (body === "hatch") {
-    hl = 10;
     bodySl = [
-      { z: -10.0, w: 3.2, y0: 1.5, y1: 3.1, c: 0.55 },
-      { z:  -9.2, w: 4.4, y0: 1.15, y1: 3.9, c: 0.7 },
+      { z: -10.0, w: 3.4, y0: 1.5, y1: 3.2, c: 0.55 },
+      { z:  -9.3, w: 4.3, y0: 1.15, y1: 3.85, c: 0.7 },
+      { z:  -7.6, w: 4.75, y0: 1.0, y1: 4.3, c: 0.78 },
       { z:  -6.8, w: 4.9, y0: 1.0, y1: 4.45, c: 0.8 },
       { z:  -2.4, w: 5.0, y0: 0.98, y1: 4.65, c: 0.85 },
+      { z:   3.0, w: 5.0, y0: 1.0, y1: 4.74, c: 0.85 },
       { z:   7.6, w: 5.0, y0: 1.02, y1: 4.78, c: 0.85 },
       { z:   9.4, w: 4.6, y0: 1.15, y1: 4.55, c: 0.75 },
       { z:  10.0, w: 3.6, y0: 1.5, y1: 3.6, c: 0.55 },
@@ -2093,15 +2189,18 @@ function buildCarMesh(body, paint, glowLights) {
     wheelZ = [-5.9, 6.2];
     wheelR = 1.62; wheelW = 1.40;
   } else { // coupe (player)
-    hl = 11;
     bodySl = [
-      { z: -11.0, w: 3.2, y0: 1.45, y1: 3.0, c: 0.55 },
-      { z: -10.1, w: 4.4, y0: 1.12, y1: 3.65, c: 0.7 },
-      { z:  -7.6, w: 4.9, y0: 0.98, y1: 4.05, c: 0.8 },
-      { z:  -3.0, w: 5.0, y0: 0.94, y1: 4.32, c: 0.85 },
-      { z:   7.2, w: 5.0, y0: 0.98, y1: 4.55, c: 0.85 },
-      { z:  10.2, w: 4.55, y0: 1.08, y1: 4.25, c: 0.8 },
-      { z:  11.0, w: 3.5, y0: 1.45, y1: 3.4, c: 0.6 },
+      { z: -11.2, w: 3.6, y0: 1.5, y1: 2.9, c: 0.5 },
+      { z: -10.4, w: 4.3, y0: 1.15, y1: 3.5, c: 0.68 },
+      { z:  -8.6, w: 4.75, y0: 1.0, y1: 3.9, c: 0.76 },
+      { z:  -6.0, w: 4.95, y0: 0.96, y1: 4.14, c: 0.8 },
+      { z:  -3.0, w: 5.0, y0: 0.94, y1: 4.34, c: 0.85 },
+      { z:   0.6, w: 5.0, y0: 0.94, y1: 4.46, c: 0.85 },
+      { z:   4.2, w: 5.0, y0: 0.96, y1: 4.54, c: 0.85 },
+      { z:   7.4, w: 5.0, y0: 0.98, y1: 4.55, c: 0.85 },
+      { z:   9.6, w: 4.7, y0: 1.06, y1: 4.4, c: 0.82 },
+      { z:  10.7, w: 4.2, y0: 1.15, y1: 3.9, c: 0.72 },
+      { z:  11.2, w: 3.4, y0: 1.5, y1: 3.1, c: 0.55 },
     ];
     cabinSl = [
       { z: -2.4, w: 3.75, y0: 4.22, y1: 4.48, c: 0.2 },
@@ -2117,18 +2216,31 @@ function buildCarMesh(body, paint, glowLights) {
     wheelR = 1.62; wheelW = 1.45;
   }
 
+  const first = bodySl[0], last = bodySl[bodySl.length - 1];
+  const hl = -first.z;                  // front face, used by the fascia
+  const rear = last.z;                  // rear face
+  const isCoupe = body === "coupe", isHatch = body === "hatch";
+  const isVan = body === "van", isTruck = body === "truck";
+  const sporty = isCoupe || isHatch;
+
   // ---- shell ----
   loftBody(out, bodySl, P, topC, dark);
   if (cabinSl) loftBody(out, cabinSl, glass, glassTop, glass);
   if (roofSl)  loftBody(out, roofSl, P, topC, dark);
+
+  // ---- underbody plate: closes the sills so the car never reads hollow ----
+  {
+    const u = [];
+    boxMesh(u, 9.4, 0.34, (rear + hl) - 2.4, trimDeep, trimDeep);
+    xlate(u, 0, 0.6, (rear - hl) / 2);
+    out.push(...u);
+  }
 
   // ---- wheels in dark arches ----
   const trackHalf = 5 - wheelW * 0.5 - 0.12;
   for (const wz of wheelZ) {
     for (const sgn of [-1, 1]) {
       const cx = sgn * trackHalf;
-      // the arch is a recessed dark pocket: narrower than the tyre and short
-      // enough that it never shows above the shoulder line
       const arch = [];
       boxMesh(arch, wheelW * 0.96, wheelR * 0.86, wheelR * 2.05, trimC, trimC);
       xlate(arch, cx - sgn * wheelW * 0.05, wheelR * 0.66, wz);
@@ -2137,51 +2249,154 @@ function buildCarMesh(body, paint, glowLights) {
     }
   }
 
-  // ---- bumpers ----
+  // ---- front fascia: bumper, splitter, intakes, lamps, plate ----
   {
     const fb = [];
-    boxMesh(fb, 7.0, 1.05, 1.1, trimC, trimC);
-    xlate(fb, 0, 1.25, -hl + 0.45);
+    boxMesh(fb, 7.4, 1.0, 1.1, trimC, trimC);
+    xlate(fb, 0, 1.15, -hl + 0.5);
     out.push(...fb);
-    const rb = [];
-    boxMesh(rb, 6.6, 0.85, 1.1, trimC, trimC);
-    xlate(rb, 0, 1.05, hl - 0.5);
-    out.push(...rb);
+    if (sporty) {
+      const sp = [];
+      boxMesh(sp, first.w * 2.0 + 0.8, 0.3, 1.6, trimDeep, trimDeep);
+      xlate(sp, 0, 0.74, -hl + 0.15);
+      out.push(...sp);
+    }
+    // twin lower intakes flanking the number plate
+    for (const sgn of [-1, 1]) grilleZ(out, sgn * 2.15, 1.2, -hl + 0.02, 1.9, 0.72, -1, lampDark, trimC);
+    // headlights: dark bezel + bright lens, amber indicator outboard
+    const headW = Math.max(1.2, first.w * 0.52);
+    const lampY = first.y0 + (first.y1 - first.y0) * 0.34;
+    const lampH = Math.max(0.6, (first.y1 - first.y0) * 0.44);
+    for (const sgn of [-1, 1]) {
+      const dx = sgn * (first.w - headW * 0.5 - 0.3);
+      lampZ(out, dx, lampY, -hl - 0.04, headW, lampH, 0.5, lampDark, headCol, -1);
+      const ind = [];
+      boxMesh(ind, headW * 0.26, 0.3, 0.3, amber, amber);
+      xlate(ind, dx + sgn * (headW * 0.5 + 0.14), lampY + 0.1, -hl - 0.02);
+      out.push(...ind);
+    }
+    // number plate
+    const fp = [];
+    boxMesh(fp, 2.0, 0.66, 0.16, plateC, plateC);
+    xlate(fp, 0, 1.42, -hl - 0.05);
+    out.push(...fp);
   }
 
-  // ---- lights ----
+  // ---- rear fascia: bumper, diffuser, exhausts, lamps, plate ----
   {
-    const last = bodySl[bodySl.length - 1], first = bodySl[0];
-    const tailW = Math.max(1.2, last.w * 0.52);
-    for (const dx of [-(last.w - tailW * 0.5 - 0.25), (last.w - tailW * 0.5 - 0.25)]) {
-      const lamp = [];
-      boxMesh(lamp, tailW, 0.82, 0.4, tailCol, tailCol);
-      xlate(lamp, dx, last.y0 + (last.y1 - last.y0) * 0.42, hl + 0.06);
-      out.push(...lamp);
+    const rb = [];
+    boxMesh(rb, 7.0, 0.9, 1.1, trimC, trimC);
+    xlate(rb, 0, 1.1, rear - 0.5);
+    out.push(...rb);
+    if (sporty) {
+      const df = [];
+      boxMesh(df, 6.0, 0.5, 1.5, trimDeep, trimDeep);
+      xlate(df, 0, 0.72, rear - 0.45);
+      out.push(...df);
+      for (const fx of [-1.7, 0, 1.7]) {
+        const fin = [];
+        boxMesh(fin, 0.16, 0.46, 0.5, trimC, trimC);
+        xlate(fin, fx, 0.74, rear + 0.18);
+        out.push(...fin);
+      }
     }
-    // a thin centre light strip ties the two lamps together (reads well at night)
+    // exhaust tips: dual on the coupe, single on hatch/van
+    const tips = isCoupe ? [-2.0, 2.0] : (isHatch ? [2.0] : (isVan ? [-2.4] : []));
+    for (const tx of tips) {
+      const p = [];
+      cylZ(p, tx, 0.52, rear - 0.7, 0.34, 1.1, 10, chrome, trimDeep);
+      out.push(...p);
+    }
+    // number plate
+    const rp = [];
+    boxMesh(rp, 2.0, 0.62, 0.16, plateC, plateC);
+    xlate(rp, 0, 1.32, rear + 0.06);
+    out.push(...rp);
+    // tail lamps: bezel + lens, tied together by a centre strip
+    const tailW = Math.max(1.3, last.w * 0.5);
+    const tailY = last.y0 + (last.y1 - last.y0) * 0.34;
+    const tailH = Math.max(0.7, (last.y1 - last.y0) * 0.46);
+    for (const sgn of [-1, 1]) {
+      const dx = sgn * (last.w - tailW * 0.5 - 0.3);
+      lampZ(out, dx, tailY, rear + 0.04, tailW, tailH, 0.5, lampDark, tailCol, 1);
+    }
     const strip = [];
-    boxMesh(strip, last.w * 0.62, 0.22, 0.3, tailCol, tailCol);
-    xlate(strip, 0, last.y0 + (last.y1 - last.y0) * 0.60, hl + 0.07);
+    boxMesh(strip, last.w * 0.5, 0.24, 0.3, tailDim, tailDim);
+    xlate(strip, 0, tailY + tailH * 0.55, rear + 0.07);
     out.push(...strip);
+  }
 
-    const headW = Math.max(1.1, first.w * 0.5);
-    for (const dx of [-(first.w - headW * 0.5 - 0.2), (first.w - headW * 0.5 - 0.2)]) {
-      const lamp = [];
-      boxMesh(lamp, headW, 0.72, 0.4, headCol, headCol);
-      xlate(lamp, dx, first.y0 + (first.y1 - first.y0) * 0.42, -hl - 0.06);
-      out.push(...lamp);
+  // ---- flanks: rocker skirt, door seams, beltline, handles ----
+  if (!isTruck) {
+    const doorZ0 = isVan ? -4.0 : (isCoupe ? -2.6 : -2.0);
+    const doorZ1 = isVan ? 8.6 : (isCoupe ? 7.4 : 7.6);
+    const half = 5.0;
+    if (sporty) {
+      for (const sgn of [-1, 1]) {
+        const sk = [];
+        boxMesh(sk, 0.5, 0.5, doorZ1 - doorZ0, trimC, trimC);
+        xlate(sk, sgn * 4.75, 0.78, (doorZ0 + doorZ1) / 2);
+        out.push(...sk);
+      }
     }
-    // grille
-    const gr = [];
-    boxMesh(gr, first.w * 0.46, 0.55, 0.3, trimC, trimC);
-    xlate(gr, 0, first.y0 + (first.y1 - first.y0) * 0.42, -hl - 0.05);
-    out.push(...gr);
+    const blY = sporty ? 3.85 : (isVan ? 3.05 : 4.4);
+    for (const sgn of [-1, 1]) {
+      for (const sz of [doorZ0, doorZ1]) {
+        const sm = [];
+        boxMesh(sm, 0.14, sporty ? 3.2 : 3.6, 0.16, seam, seam);
+        xlate(sm, sgn * half, sporty ? 1.15 : 1.4, sz);
+        out.push(...sm);
+      }
+      const bl = [];
+      boxMesh(bl, 0.12, 0.18, doorZ1 - doorZ0, seam, seam);
+      xlate(bl, sgn * half, blY, (doorZ0 + doorZ1) / 2);
+      out.push(...bl);
+      if (sporty) {
+        const hd = [];
+        boxMesh(hd, 0.18, 0.24, 0.95, chrome, chrome);
+        xlate(hd, sgn * (half + 0.06), 3.45, doorZ1 - 1.4);
+        out.push(...hd);
+      }
+    }
+  }
+
+  // ---- side mirrors: stalk + housing + chrome mirror face ----
+  {
+    let mx, my, mz;
+    if (isTruck)      { mx = 3.9;  my = 5.5;  mz = -8.4; }
+    else if (isVan)   { mx = 5.15; my = 4.5;  mz = -8.8; }
+    else              { mx = 5.15; my = 4.3;  mz = -2.1; }
+    for (const sgn of [-1, 1]) {
+      const stalk = [];
+      boxMesh(stalk, 0.55, 0.24, 0.3, dark, dark);
+      xlate(stalk, sgn * (mx - 0.5), my + 0.18, mz);
+      out.push(...stalk);
+      const hous = [];
+      boxMesh(hous, 0.85, 0.62, 0.7, trimC, trimC);
+      xlate(hous, sgn * mx, my, mz - 0.05);
+      out.push(...hous);
+      const face = [];
+      boxMesh(face, 0.1, 0.44, 0.55, chrome, chrome);
+      xlate(face, sgn * (mx + 0.45), my + 0.09, mz - 0.05);
+      out.push(...face);
+    }
+  }
+
+  // ---- hood vents ----
+  if (sporty) {
+    const hz = isCoupe ? -5.0 : -5.6;
+    const hy = isCoupe ? 4.16 : 4.42;
+    for (const sgn of [-1, 1]) {
+      const v = [];
+      boxMesh(v, 1.5, 0.16, 2.3, trimDeep, trimDeep);
+      xlate(v, sgn * 1.7, hy, hz);
+      out.push(...v);
+    }
   }
 
   // ---- extras per body type ----
-  if (body === "coupe") {
-    // rear wing
+  if (isCoupe) {
+    // rear wing with endplates
     const wing = [];
     taperBox(wing, 8.0, 7.4, 0.5, 2.4, dark, topC);
     xlate(wing, 0, 5.25, 8.6);
@@ -2192,16 +2407,15 @@ function buildCarMesh(body, paint, glowLights) {
       xlate(strut, dx, 4.35, 8.6);
       out.push(...strut);
     }
-    // mirrors
-    for (const sgn of [-1, 1]) {
-      const mir = [];
-      boxMesh(mir, 0.9, 0.5, 0.5, dark, dark);
-      xlate(mir, sgn * 4.55, 4.72, -1.9);
-      out.push(...mir);
+    for (const dx of [-3.9, 3.9]) {
+      const ep = [];
+      boxMesh(ep, 0.24, 0.95, 2.5, dark, dark);
+      xlate(ep, dx, 4.9, 8.6);
+      out.push(...ep);
     }
   }
 
-  if (body === "hatch") {
+  if (isHatch) {
     // roof rails
     for (const sgn of [-1, 1]) {
       const rail = [];
@@ -2211,7 +2425,7 @@ function buildCarMesh(body, paint, glowLights) {
     }
   }
 
-  if (body === "van") {
+  if (isVan) {
     // windscreen + side windows painted onto the shell
     quad(out,
       [-3.55, 4.42, -10.5], [3.55, 4.42, -10.5], [3.72, 5.30, -8.28], [-3.72, 5.30, -8.28],
@@ -2225,7 +2439,7 @@ function buildCarMesh(body, paint, glowLights) {
     }
   }
 
-  if (body === "truck") {
+  if (isTruck) {
     // cargo box
     const cargoW = 10.2, cargoH = 6.5, cargoD = 16.3, cargoZ = 4.35;
     const box = [];
@@ -2566,10 +2780,34 @@ function meshForChunk(c) {
 const cam = {
   pos: [0, 300, 0],
   target: [0, 0, 0],
+  up: [0, 1, 0],
+  roll: 0,
   fov: 62 * Math.PI / 180,
   near: 20,
   far: 60000,
 };
+
+// Camera angles. `chase` is the classic follow cam; `far` pulls high and wide
+// to show the car in the landscape; `hood` mounts on the bonnet for a raw
+// speed view. back/up are [idle, at top speed] in world units (1 = 1 cm);
+// fov likewise in degrees; lead is how far ahead the view aims.
+const CAM_MODES = {
+  chase: { label: "Chase", back: [650, 880], up: [248, 218], fov: [61, 69], lead: 1600, leadY: 105, smooth: 9,  roll: 1 },
+  far:   { label: "Far",   back: [1100, 1420], up: [430, 375], fov: [57, 63], lead: 1750, leadY: 70, smooth: 6,  roll: 0.55 },
+  hood:  { label: "Hood",  back: null, up: null, fov: [66, 76], lead: 4200, leadY: 50, smooth: 16, roll: 1 },
+};
+function camMode() { return CAM_MODES[settings.camera] || CAM_MODES.chase; }
+
+function cycleCamera() {
+  const order = ["chase", "far", "hood"];
+  const i = order.indexOf(settings.camera);
+  settings.camera = order[(i + 1) % order.length];
+  saveSettings();
+  renderSettingsUI();
+  renderPauseUI();
+  showMsg("Camera: " + CAM_MODES[settings.camera].label, "info", 1100);
+  buzz(12);
+}
 
 // Height of the road surface at any world z (matches the ribbon geometry).
 function roadYAt(z) {
@@ -2606,36 +2844,49 @@ function playerWorldPos() {
 function updateCamera(dt) {
   const car = playerWorldPos();
   const speedPct = clamp(speed / NITRO_MAX, 0, 1);
-
-  // chase camera: sits behind and above, pulled back and dropped as speed rises
-  // Chase camera distances are in world units (1 unit = 1 cm): sit ~6.5 m
-  // behind and ~2.6 m up, pulling back a touch as speed climbs.
-  const back = 760 + speedPct * 230;
-  const up = 300 - speedPct * 30;
+  const M = camMode();
+  const k = 1 - Math.exp(-dt * M.smooth);
 
   // follow the road direction so the camera swings through corners
   const aheadSeg = findSegment(position + PLAYER_Z + 900);
   const cx = segCenter(aheadSeg.index)[0];
   const dh = cx - car[0];
 
-  const want = [car[0] - dh * 0.55, car[1] + up, car[2] - back];
-  const k = 1 - Math.exp(-dt * 9);
+  let want, lookAt;
+  if (M.back === null) {
+    // bonnet mount: rides with the car, tightly damped, aimed far down the road
+    want = [car[0] - dh * 0.25, car[1] + 80, car[2] + 50];
+    lookAt = [car[0] + dh * 0.55, car[1] + M.leadY, car[2] + M.lead];
+  } else {
+    // chase / far: sit behind and above, pulled back as speed climbs
+    const back = M.back[0] + speedPct * (M.back[1] - M.back[0]);
+    const up = M.up[0] + speedPct * (M.up[1] - M.up[0]);
+    want = [car[0] - dh * 0.55, car[1] + up, car[2] - back];
+    lookAt = [car[0] + dh * 0.8, car[1] + M.leadY, car[2] + M.lead];
+  }
   cam.pos[0] = lerp(cam.pos[0], want[0], k);
   cam.pos[1] = lerp(cam.pos[1], want[1], k);
   cam.pos[2] = lerp(cam.pos[2], want[2], k);
 
-  const lookAt = [car[0] + dh * 0.8, car[1] + 112, car[2] + 1500];
   cam.target[0] = lerp(cam.target[0], lookAt[0], k);
   cam.target[1] = lerp(cam.target[1], lookAt[1], k);
   cam.target[2] = lerp(cam.target[2], lookAt[2], k);
 
   // speed widens the lens a touch and adds a very slight sway so the road
   // feels faster without turning into a fisheye
-  const steerSway = ((keys.left ? -1 : 0) + (keys.right ? 1 : 0)) * -0.010;
-  const wantFov = 62 + speedPct * 7 + (nitroActive ? 6 : 0);
+  const steerIn = (keys.left ? -1 : 0) + (keys.right ? 1 : 0);
+  const steerSway = steerIn * -0.010;
+  const wantFov = M.fov[0] + speedPct * (M.fov[1] - M.fov[0]) + (nitroActive ? 6 : 0);
   cam.fov = lerp(cam.fov, (wantFov * Math.PI) / 180, 1 - Math.exp(-dt * 3));
   cam.pos[0] += steerSway * 60 * speedPct;
   cam.target[0] += steerSway * 220;
+
+  // camera roll: banks into steering and road curvature for a sense of g-force
+  const rd = roadDirAt(position + PLAYER_Z + 700, 200);
+  const wantRoll = (steerIn * 0.020 + rd.yaw * 1.2) * M.roll * (0.35 + 0.65 * speedPct);
+  cam.roll = lerp(cam.roll, wantRoll, 1 - Math.exp(-dt * 5));
+  const cr = Math.cos(cam.roll), sr = Math.sin(cam.roll);
+  cam.up[0] = sr; cam.up[1] = cr; cam.up[2] = 0;
 
   // impact / offroad shake
   const sa = settings.cameraShake ? shake : 0;
@@ -2644,7 +2895,6 @@ function updateCamera(dt) {
     cam.pos[1] += (Math.random() - 0.5) * sa * 6;
   }
 }
-
 // ---- main render ----
 function render3D(dt) {
   if (!glOK) return;
@@ -2665,7 +2915,7 @@ function render3D(dt) {
 
   const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight;
   const proj = M4.perspective(cam.fov, aspect, cam.near, cam.far);
-  const view = M4.lookAt(cam.pos, cam.target, [0, 1, 0]);
+  const view = M4.lookAt(cam.pos, cam.target, cam.up);
 
   // ---------- sky ----------
   gl.disable(gl.DEPTH_TEST);
@@ -3001,7 +3251,7 @@ function drawPlayer3D(dt) {
   const model = M4.mul(body, M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car)));
   gl.uniformMatrix4fv(locMain.uModel, false, model);
   gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
-  setCommon(0, 0.85, 0.45, 0.42);
+  setCommon(0, 0.9, 0.5, 0.36);
   setDetail(0.14);
   bindAndDraw(playerCarMesh);
 
@@ -3599,6 +3849,7 @@ window.addEventListener("keydown", (e) => {
   if (k) { keys[k] = true; e.preventDefault(); }
   if (e.code === "KeyP" || e.code === "Escape") togglePause();
   if (e.code === "KeyM") toggleMute();
+  if (e.code === "KeyC") cycleCamera();
   if (e.code === "Enter") {
     if (state === STATE.MENU || state === STATE.CRASHED) startRace();
     else if (state === STATE.PAUSED) togglePause();
@@ -3787,6 +4038,7 @@ const DEFAULT_SETTINGS = {
   difficulty: "normal",// easy | normal | hard
   showFps: false,
   cameraShake: true,
+  camera: "chase",     // chase | far | hood
 };
 
 const DIFFICULTY = {
@@ -3989,7 +4241,7 @@ function renderSettingsUI() {
     }
   }
   // segmented controls
-  for (const [id, field] of [["seg-quality", "quality"], ["seg-diff", "difficulty"]]) {
+  for (const [id, field] of [["seg-quality", "quality"], ["seg-diff", "difficulty"], ["seg-camera", "camera"]]) {
     const seg = document.getElementById(id);
     if (!seg) continue;
     for (const btn of seg.querySelectorAll("button")) {
@@ -4029,6 +4281,12 @@ function renderSettingsUI() {
     qh.textContent = q.bloom ? "High adds bloom and anti-aliasing"
       : (q.post ? "Medium adds wet road and vignette" : "Low renders straight to screen");
   }
+  const ch = document.getElementById("cam-hint");
+  if (ch) {
+    const m = CAM_MODES[settings.camera] || CAM_MODES.chase;
+    ch.textContent = m.label === "Chase" ? "Classic follow cam"
+      : (m.label === "Far" ? "High and wide — scenery view" : "Bonnet mount — raw speed");
+  }
 }
 
 // ---------- Pause-card graphics controls ----------
@@ -4052,6 +4310,23 @@ function renderPauseUI() {
       saveSettings(); applySettings(); renderSettingsUI(); renderPauseUI();
       buzz(12);
     };
+  }
+  const pcam = document.getElementById("pseg-camera");
+  if (pcam) {
+    for (const btn of pcam.querySelectorAll("button")) {
+      btn.classList.toggle("on", settings.camera === btn.dataset.v);
+      btn.onclick = () => {
+        settings.camera = btn.dataset.v;
+        saveSettings(); applySettings(); renderSettingsUI(); renderPauseUI();
+        buzz(12);
+      };
+    }
+  }
+  const pch = document.getElementById("pcam-hint");
+  if (pch) {
+    const m = CAM_MODES[settings.camera] || CAM_MODES.chase;
+    pch.textContent = m.label === "Chase" ? "Classic follow cam"
+      : (m.label === "Far" ? "High and wide — scenery view" : "Bonnet mount — raw speed");
   }
   const hint = document.getElementById("pq-hint");
   if (hint) {

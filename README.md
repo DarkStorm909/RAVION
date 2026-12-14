@@ -5,9 +5,10 @@ A self-contained **3D** arcade racer that runs in any modern browser — desktop
 lives in a single `index.html`.
 
 The renderer is hand-written **WebGL 2** with no libraries: real perspective
-projection, real 3D meshes, per-vertex lighting, distance fog, headlights,
-dynamic sky, and a post-processing pipeline (MSAA, bloom, filmic tonemap and
-vignette).
+projection, real 3D meshes, per-vertex lighting with clearcoat and rim light,
+distance fog, headlights, dynamic sky, and a post-processing pipeline (MSAA,
+bloom, filmic tonemap and vignette). Pick from three camera angles — chase,
+far or bonnet mount — with a single key.
 
 ![RAVION](screenshot.png)
 
@@ -33,9 +34,10 @@ python3 -m http.server 8080
 - **True 3D rendering** — a real perspective camera chases the car through a
   genuinely three-dimensional world. Cars, pines, boulders, signs and marker
   posts are all built from geometry, not sprites, and the road is a real ribbon
-  that bends and climbs. Lighting is per-vertex with hemispheric ambient, a key
-  light, specular highlights and sky reflection on the car paint. Every car
-  and tree casts a soft contact shadow on the ground.
+  that bends and climbs. Lighting is per-vertex with hemispheric ambient, a
+  wrapped key light, a tight clearcoat highlight for paint and glass, a
+  back-light rim that catches silhouettes, and sky reflection on the car
+  paint. Every car and tree casts a soft contact shadow on the ground.
 - **Post-processing pipeline** — on the *High* preset the scene renders into a
   4x multisampled framebuffer, resolves into a texture, and runs a bright-pass
   bloom (quarter-resolution, 9-tap cross blur) before a composite pass applies
@@ -46,8 +48,15 @@ python3 -m http.server 8080
   no bloom/MSAA) and *High* (MSAA, bloom, vignette, full detail). Presets
   change live — the render targets are rebuilt on the fly.
 - **Graphics controls on the pause screen** — hitting pause opens a compact
-  card with the quality preset, a shadow toggle and world swatches, so you can
-  tune the look mid-race without digging through the settings menu.
+  card with the quality preset, a shadow toggle, world swatches and the
+  camera angle, so you can tune the look mid-race without digging through the
+  settings menu.
+- **Three camera angles** — *Chase* (the classic follow cam), *Far* (pulled
+  up and wide to show the car in the landscape) and *Hood* (bonnet mount for
+  a raw sense of speed). Cycle them with `C` or from the pause/settings card;
+  the choice persists. All three react to speed — the lens widens as you
+  accelerate, the view leads further into corners and the camera banks into
+  steering and curvature.
 - **Procedural surface texture** — a tileable noise atlas is generated on the
   CPU at startup and sampled triplanar in world space by the fragment shader,
   so grass, tarmac and snow have grain, wear streaks and patchy variation with
@@ -56,10 +65,17 @@ python3 -m http.server 8080
 - **Cars follow the road** — every car (player and traffic) sits on the road
   surface, pitches with the hill and yaws with the bend, so the tarmac never
   clips through the model; the body also rolls into corners.
-- **Detailed models** — car bodies are lofted from chamfered cross-sections
-  (so the flanks and shoulders catch light) with a glass greenhouse, painted
-  roof, dark wheel arches, five-spoke wheels, bumpers, grille and glowing
-  lamps. Trees come in three silhouettes (tall pine, squat pine, clustered
+- **Detailed car models** — bodies are lofted from chamfered cross-sections
+  (so the flanks and shoulders catch light) and finished with panel seams,
+  beltlines, chrome door handles, rocker skirts, side mirrors with chrome
+  faces, hood vents, a front splitter, a rear diffuser with fins and a wing
+  with endplates on the coupe. Every car gets bezelled head- and tail-lights
+  with amber indicators, twin grille intakes, number plates front and rear,
+  exhaust tips and an underbody plate. Wheels are proper assemblies: rounded
+  tyre, dark barrel, polished lip, ten spokes, hub cap and five lug nuts.
+  The greenhouse is a separate glass loft with a painted roof cap; traffic
+  reuses the same builder in four body shapes (coupe, hatch, van, truck).
+  Trees come in three silhouettes (tall pine, squat pine, clustered
   broadleaf) with frosted caps on the snow theme; bushes and boulders are
   faceted blobs with per-instance size variation.
 - **Headlights** — a real light cone that paints the road ahead, fading up
@@ -79,6 +95,7 @@ python3 -m http.server 8080
     the new palette — vertex colours, lighting, fog and sky)
   - **Graphics quality** — *Low* / *Medium* / *High* presets plus a shadow
     toggle (see above)
+  - **Camera** — *Chase* / *Far* / *Hood* angle, same as the pause card
   - **Difficulty** — *Easy* / *Normal* / *Hard*, changing traffic density
     (16 / 22 / 30 cars), traffic speed, top speed and score multiplier
   - **Sound effects**, **haptic feedback**, **camera shake**, **FPS counter**
@@ -124,6 +141,7 @@ python3 -m http.server 8080
 | Brake / Reverse | `↓` / `S` |
 | Steer | `←` `→` / `A` `D` |
 | Nitro | `Shift` / `Space` |
+| Cycle camera | `C` |
 | Pause | `P` / `Esc` |
 | Mute | `M` |
 

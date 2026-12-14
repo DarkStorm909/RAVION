@@ -33,14 +33,24 @@ python3 -m http.server 8080
   genuinely three-dimensional world. Cars, pines, boulders, signs and marker
   posts are all built from geometry, not sprites, and the road is a real ribbon
   that bends and climbs. Lighting is per-vertex with hemispheric ambient, a key
-  light, specular highlights and sky reflection on the car paint.
+  light, specular highlights and sky reflection on the car paint. Every car
+  and tree casts a soft contact shadow on the ground.
+- **Detailed models** — car bodies are lofted from chamfered cross-sections
+  (so the flanks and shoulders catch light) with a glass greenhouse, painted
+  roof, dark wheel arches, five-spoke wheels, bumpers, grille and glowing
+  lamps. Trees come in three silhouettes (tall pine, squat pine, clustered
+  broadleaf) with frosted caps on the snow theme; bushes and boulders are
+  faceted blobs with per-instance size variation.
 - **Headlights** — a real light cone that paints the road ahead, fading up
   automatically as the world gets dark.
 - **Five time-of-day / weather themes** — *day*, *sunset*, *night*, *rain*
-  and *snow*. Each one repaints the entire world: sky gradient, sun or moon,
-  mountain ridges, grass, asphalt, rumble strips, trees and clouds. Rain adds
-  falling streaks and a wet sheen on the road; snow adds drifting flakes and a
-  white winter landscape; night adds twinkling stars and a cratered moon.
+  and *snow*. Each one repaints the entire world: sky, sun or moon, drifting
+  clouds, grass, asphalt, rumble strips and trees. The sky is a real
+  world-space dome: the sun or moon sits in its true direction (so it slides
+  as you corner), with a layered cloud deck projected overhead, horizon haze
+  and world-stable twinkling stars. Rain adds falling streaks and a wet sheen
+  on the road; snow adds drifting flakes, frost on the trees and a white
+  winter landscape; night adds stars and a cratered moon.
 - **Settings menu** — open it from the title screen or mid-race (it pauses the
   game and drops you straight back into the action). Everything is saved to
   `localStorage` and restored on the next visit:
@@ -53,17 +63,19 @@ python3 -m http.server 8080
   - **Best score** with a reset button
 - **Curved, undulating track** — a closed circuit of sweeping bends and rises,
   built from the segment model and baked into real geometry.
-- **Layered 3D scenery** — forests of faceted pines spilling away from the
-  road, bushes, hewn boulders, blue distance signs and red-and-white marker
-  posts, all randomised along the road and rebuilt on every theme change.
+- **Layered 3D scenery** — forests of faceted pines and broadleaf trees
+  spilling away from the road, leafy bushes, faceted boulders, distance signs
+  and red-and-white marker posts, all randomised along the road and rebuilt on
+  every theme change.
 - **Traffic** — AI cars with lane discipline and four body shapes (coupe,
-  hatch, van, truck) in random colours, each with glass, lights, a rear wing
-  and its own wheels; they are recycled ahead of you so the road never runs
-  empty. They stay visible right up to the moment of impact.
+  hatch, van, truck) in random colours, each lofted with glass, glowing lights,
+  own wheels and (on the coupe) a rear wing; they are recycled ahead of you so
+  the road never runs empty and never spawn behind the camera. They stay
+  visible right up to the moment of impact.
 - **Nitro boost** — drains the bar for a 1.55× top speed, score multiplier,
-  speed lines and blue exhaust flames. It is **its own throttle**: holding the
-  N₂O paddle on a phone accelerates the car without also needing the gas
-  button.
+  edge speed lines, a speed vignette, wider field of view and blue exhaust
+  flames. It is **its own throttle**: holding the N₂O paddle on a phone
+  accelerates the car without also needing the gas button.
 - **Scoring** — points per distance/speed, 2× while boosting, +200 per near-miss
   overtake, +50 per clean pass.
 - **Crash & wreck** — barrel-roll wreck animation with momentum slide, crash
@@ -75,6 +87,10 @@ python3 -m http.server 8080
 - **Fully responsive** — 16:9 on desktop; on phones and tablets the canvas
   fills the whole screen with a portrait-aware projection, and the touch
   controls switch in automatically.
+- **Adaptive resolution** — the render scale drops automatically (down to
+  55%) if the device falls below ~44 fps and recovers when there is headroom,
+  so slow phones stay smooth instead of overheating; the camera also widens
+  its lens and rolls the car body with steering and speed.
 
 ## Controls
 
@@ -125,8 +141,9 @@ follows every hill. Road chunks are uploaded as separate buffers and only the
 ones near the camera are submitted each frame.
 
 Everything is drawn with two hand-written GLSL programs: a lit shader (hemispheric
-ambient, key light with a wrap term, specular, fake sky reflection, distance fog
-and a headlight cone) and a sky shader (gradient, sun disc with core and glow,
+ambient, key light with a wrap term, specular, fake sky reflection, distance fog,
+a headlight cone and a soft-shadow mode) and a sky shader (world-space dome,
+horizon haze, sun or moon disc with core and glow, procedural cloud deck,
 twinkling stars, moon craters). Rain and snow use a third small program that
 stamps camera-facing quads.
 

@@ -8,7 +8,9 @@ The renderer is hand-written **WebGL 2** with no libraries: real perspective
 projection, real 3D meshes, per-vertex lighting with clearcoat and rim light,
 distance fog, headlights, dynamic sky, and a post-processing pipeline (MSAA,
 bloom, filmic tonemap and vignette). Pick from three camera angles — chase,
-far or bonnet mount — with a single key.
+far or bonnet mount — with a single key, choose one of three game modes
+(Race, Free Ride on clear roads, or Free Roam across an open world) and
+drive any of the seven cars in the garage.
 
 ![RAVION](screenshot.png)
 
@@ -54,7 +56,9 @@ python3 -m http.server 8080
 - **Graphics controls on the pause screen** — hitting pause opens a compact
   card with the quality preset, a shadow toggle, world swatches and the
   camera angle, so you can tune the look mid-race without digging through the
-  settings menu.
+  settings menu. The card also has a **MENU** button that returns to the
+  title screen (and a matching one on the crash screen), so you can switch
+  cars or game modes without finishing the race.
 - **Three camera angles** — *Chase* (the classic follow cam), *Far* (pulled
   up and wide to show the car in the landscape) and *Hood* (bonnet mount for
   a raw sense of speed). Cycle them with `C` or from the pause/settings card;
@@ -62,7 +66,10 @@ python3 -m http.server 8080
   accelerate, the view leads further into corners and the camera banks into
   steering and curvature. A terrain-clearance clamp keeps the camera
   hovering above the road, so steep descents no longer drop it inside the
-  hillside.
+  hillside. The follow itself is rigid: every frame the camera inherits the
+  car's exact translation and only smooths the *offset* behind it, so the
+  car stays locked in frame at nitro top speed even when the frame rate
+  drops — it can no longer fall behind and lose the car.
 - **Procedural surface texture** — a tileable noise atlas is generated on the
   CPU at startup and sampled triplanar in world space by the fragment shader,
   so grass, tarmac and snow have grain, wear streaks and patchy variation with
@@ -76,14 +83,34 @@ python3 -m http.server 8080
   beltlines, chrome door handles, rocker skirts, side mirrors with chrome
   faces, hood vents, a front splitter, a rear diffuser with fins and a wing
   with endplates on the coupe. Every car gets bezelled head- and tail-lights
-  with amber indicators, twin grille intakes, number plates front and rear,
-  exhaust tips and an underbody plate. Wheels are proper assemblies: rounded
-  tyre, dark barrel, polished lip, ten spokes, hub cap and five lug nuts.
-  The greenhouse is a separate glass loft with a painted roof cap; traffic
-  reuses the same builder in four body shapes (coupe, hatch, van, truck).
+  with amber indicators, projector eye lamps, twin grille intakes, number
+  plates front and rear, exhaust tips, an underbody plate, a shark-fin
+  antenna, fuel filler, hood and trunk shut lines, fender vents, A/B/C
+  pillars with wipers, and — depending on the body — rear-window louvers,
+  a ducktail spoiler, side intakes, canards and quad exhausts. Wheels are
+  proper assemblies: rounded tyre, dark barrel, polished lip, ten spokes,
+  hub cap, five lug nuts and a drilled brake rotor with a red caliper.
+  The greenhouse is a separate glass loft with a painted roof cap. Bodies
+  come in seven shapes — coupe, muscle, supercar, sedan, hatch, van and
+  box truck — and traffic reuses the same builder across all of them.
   Trees come in three silhouettes (tall pine, squat pine, clustered
   broadleaf) with frosted caps on the snow theme; bushes and boulders are
   faceted blobs with per-instance size variation.
+- **Garage** — the title screen has a car picker: step through all seven
+  models with the ‹ › arrows (RAVION GT, BULLHEAD V8, WASP R, REGENT 320,
+  SPRINT RS, HAULER, BOXER 18). The preview mesh rebuilds live as you
+  browse, the choice persists, and whatever you pick is what you drive —
+  traffic draws from the same line-up so no two roads look the same.
+- **Three game modes** — pick on the title screen before you start:
+  - **Race** — the full circuit with traffic, scoring and crashes
+  - **Free Ride** — the same track with the roads completely cleared of
+    traffic: no cars, no collisions, just the circuit
+  - **Free Roam** — leave the track for an open world: a grid of avenues
+    through rolling hills, roadside buildings with lit windows at night,
+    forests and boulders, all streamed in chunks around you. Drive in any
+    direction, on-road or cross-country (grass slows you down), with a
+    soft world edge instead of walls. The HUD drops the score and the
+    pause card gains a **MENU** button to get back to the title screen.
 - **Headlights** — a real light cone that paints the road ahead, fading up
   automatically as the world gets dark.
 - **Five time-of-day / weather themes** — *day*, *sunset*, *night*, *rain*
@@ -112,17 +139,19 @@ python3 -m http.server 8080
   spilling away from the road, leafy bushes, faceted boulders, distance signs
   and red-and-white marker posts, all randomised along the road and rebuilt on
   every theme change.
-- **Traffic** — AI cars with lane discipline and four body shapes (coupe,
-  hatch, van, truck) in random colours, each lofted with glass, glowing lights,
-  own wheels and (on the coupe) a rear wing; they are recycled ahead of you so
-  the road never runs empty and never spawn behind the camera. They stay
-  visible right up to the moment of impact.
+- **Traffic** — AI cars with lane discipline drawn from all seven body shapes
+  (coupe, muscle, supercar, sedan, hatch, van, truck) in random colours, each
+  lofted with glass, glowing lights and its own wheels; they are recycled
+  ahead of you so the road never runs empty and never spawn behind the
+  camera. They stay visible right up to the moment of impact. Free Ride
+  starts with the roads completely empty.
 - **Nitro boost** — drains the bar for a 1.55× top speed, score multiplier,
   edge speed lines, a speed vignette, wider field of view and blue exhaust
   flames. It is **its own throttle**: holding the N₂O paddle on a phone
   accelerates the car without also needing the gas button.
 - **Scoring** — points per distance/speed, 2× while boosting, +200 per near-miss
-  overtake, +50 per clean pass.
+  overtake, +50 per clean pass (Race and Free Ride; Free Roam has no score —
+  the HUD shows distance travelled instead).
 - **Crash & wreck** — barrel-roll wreck animation with momentum slide, crash
   screen with distance, top speed and a persistent best score (localStorage).
 - **Rain and snow** — 3D precipitation drawn as camera-facing streaks and

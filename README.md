@@ -38,6 +38,10 @@ python3 -m http.server 8080
   wrapped key light, a tight clearcoat highlight for paint and glass, a
   back-light rim that catches silhouettes, and sky reflection on the car
   paint. Every car and tree casts a soft contact shadow on the ground.
+  Headlamps and tail lamps are self-illuminating HDR lenses that glow
+  through the bloom pass, and after dark the headlights throw a real pool
+  of light on the road ahead — starting in front of the bumper, so the
+  beam never washes over the car itself.
 - **Post-processing pipeline** — on the *High* preset the scene renders into a
   4x multisampled framebuffer, resolves into a texture, and runs a bright-pass
   bloom (quarter-resolution, 9-tap cross blur) before a composite pass applies
@@ -56,7 +60,9 @@ python3 -m http.server 8080
   a raw sense of speed). Cycle them with `C` or from the pause/settings card;
   the choice persists. All three react to speed — the lens widens as you
   accelerate, the view leads further into corners and the camera banks into
-  steering and curvature.
+  steering and curvature. A terrain-clearance clamp keeps the camera
+  hovering above the road, so steep descents no longer drop it inside the
+  hillside.
 - **Procedural surface texture** — a tileable noise atlas is generated on the
   CPU at startup and sampled triplanar in world space by the fragment shader,
   so grass, tarmac and snow have grain, wear streaks and patchy variation with

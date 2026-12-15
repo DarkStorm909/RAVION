@@ -1230,6 +1230,20 @@ void main() {
   float spec2 = pow(max(dot(N, H), 0.0), 180.0) * uSpecular;
   col += uSunCol * spec2 * 0.5;
 
+  // Metallic paint: sun-catching flake sparkle plus a brighter horizon band
+  // in the fake environment reflection. Gated to glossy materials (paint,
+  // glass, chrome) so ground and scenery stay calm.
+  if (uSpecular > 0.65) {
+    float f1 = texture(uNoise, vWorld.xz * 0.21 + vWorld.yy * 0.13).g;
+    float f2 = texture(uNoise, vWorld.zy * 0.29 + vec2(7.3, 2.1)).r;
+    float sparkle = smoothstep(0.78, 0.94, f1 * 0.5 + f2 * 0.5);
+    float paintLum = dot(base, vec3(0.33));
+    col += uSunCol * sparkle * (spec * 2.6 + fres * 0.35) * 0.55
+      * smoothstep(0.12, 0.3, paintLum);
+    float horiz = exp(-abs(N.y) * 5.0);
+    col += envc * horiz * uEnv * (0.25 + 0.75 * fres) * 0.4;
+  }
+
   // rim / backlight: catches silhouettes when the sun sits behind the subject
   float back = clamp(dot(uSunDir, -V), 0.0, 1.0);
   float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5) * back;
@@ -2119,24 +2133,58 @@ function grilleZ(out, x, yb, z, w, h, dir, frame, bar) {
 // lug nuts — reads as a real wheel from any distance.
 function wheelAt(out, cx, cz, R, w, tyre, rim, hub, calCol) {
   const seg = 18, hw = w / 2, cy = R;
-  for (let i = 0; i < seg; i++) {
-    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
-    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
-    const n0 = [0, c0, s0], n1 = [0, c1, s1];
-    const xL = cx - hw, xR = cx + hw;
-    pushV(out, [xR, cy + R * c0, cz + R * s0], n0, tyre);
-    pushV(out, [xR, cy + R * c1, cz + R * s1], n1, tyre);
-    pushV(out, [xL, cy + R * c1, cz + R * s1], n1, tyre);
-    pushV(out, [xR, cy + R * c0, cz + R * s0], n0, tyre);
-    pushV(out, [xL, cy + R * c1, cz + R * s1], n1, tyre);
-    pushV(out, [xL, cy + R * c0, cz + R * s0], n0, tyre);
+  const groove = hex3("#0a0b0e");
+  // Tread built in bands: two recessed circumferential grooves with radial
+  // walls, so the tyre reads as rubber with real tread, not a plain cylinder.
+  const bands = [
+    [cx - hw, cx - hw * 0.42, R],
+    [cx - hw * 0.42, cx - hw * 0.24, R * 0.955],
+    [cx - hw * 0.24, cx + hw * 0.24, R],
+    [cx + hw * 0.24, cx + hw * 0.42, R * 0.955],
+    [cx + hw * 0.42, cx + hw, R],
+  ];
+  for (const band of bands) {
+    const xa = band[0], xb = band[1], rr = band[2];
+    const col = rr === R ? tyre : groove;
+    for (let i = 0; i < seg; i++) {
+      const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const n0 = [0, c0, s0], n1 = [0, c1, s1];
+      pushV(out, [xb, cy + rr * c0, cz + rr * s0], n0, col);
+      pushV(out, [xb, cy + rr * c1, cz + rr * s1], n1, col);
+      pushV(out, [xa, cy + rr * c1, cz + rr * s1], n1, col);
+      pushV(out, [xb, cy + rr * c0, cz + rr * s0], n0, col);
+      pushV(out, [xa, cy + rr * c1, cz + rr * s1], n1, col);
+      pushV(out, [xa, cy + rr * c0, cz + rr * s0], n0, col);
+    }
   }
+  // groove side walls (close the steps so the tread is never hollow)
+  const rIn = R * 0.955;
+  const wall = (wx, nrm) => {
+    for (let i = 0; i < seg; i++) {
+      const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      quad(out,
+        [wx, cy + rIn * c0, cz + rIn * s0],
+        [wx, cy + R * c0, cz + R * s0],
+        [wx, cy + R * c1, cz + R * s1],
+        [wx, cy + rIn * c1, cz + rIn * s1], groove, nrm);
+    }
+  };
+  wall(cx - hw * 0.42, [-1, 0, 0]);
+  wall(cx - hw * 0.24, [1, 0, 0]);
+  wall(cx + hw * 0.24, [-1, 0, 0]);
+  wall(cx + hw * 0.42, [1, 0, 0]);
+
   const dir = cx >= 0 ? 1 : -1;
   const fx = cx + dir * (hw + 0.02);
   discFace(out, fx, cy, cz, R * 0.99, dir, tyre);                 // sidewall
+  ringFace(out, fx + dir * 0.012, cy, cz, R * 0.76, R * 0.85, dir,
+    hex3("#1d212a"));                                             // sidewall bead
   discFace(out, fx + dir * 0.03, cy, cz, R * 0.70, dir, hub);      // dark barrel
   // brake rotor behind the spokes + a caliper biting its top-rear edge
   discFace(out, fx + dir * 0.04, cy, cz, R * 0.55, dir, hex3("#585e66"));
+  discFace(out, fx + dir * 0.05, cy, cz, R * 0.30, dir, hex3("#3d434c")); // rotor hat
   {
     const cal = [];
     boxMesh(cal, 0.2, R * 0.42, R * 0.26, calCol || hex3("#c23a2e"), calCol || hex3("#c23a2e"));
@@ -2144,17 +2192,17 @@ function wheelAt(out, cx, cz, R, w, tyre, rim, hub, calCol) {
     out.push(...cal);
   }
   ringFace(out, fx + dir * 0.05, cy, cz, R * 0.62, R * 0.77, dir, rim); // polished lip
-  // ten slim spokes from hub to lip; the dark barrel shows through the gaps
+  // ten split spokes: narrow at the hub, splayed at the rim (twin-spoke
+  // look), the dark barrel shows through the gaps
   for (let s = 0; s < 10; s++) {
-    const a = (s / 10) * Math.PI * 2, g = 0.16;
-    const c0 = Math.cos(a - g), s0 = Math.sin(a - g);
-    const c1 = Math.cos(a + g), s1 = Math.sin(a + g);
+    const a = (s / 10) * Math.PI * 2;
+    const g0 = 0.05, g1 = 0.20;
     const x = fx + dir * 0.055, r0 = R * 0.17, r1 = R * 0.64;
     quad(out,
-      [x, cy + c0 * r0, cz + s0 * r0],
-      [x, cy + c0 * r1, cz + s0 * r1],
-      [x, cy + c1 * r1, cz + s1 * r1],
-      [x, cy + c1 * r0, cz + s1 * r0], rim, [dir, 0, 0]);
+      [x, cy + Math.cos(a - g0) * r0, cz + Math.sin(a - g0) * r0],
+      [x, cy + Math.cos(a - g1) * r1, cz + Math.sin(a - g1) * r1],
+      [x, cy + Math.cos(a + g1) * r1, cz + Math.sin(a + g1) * r1],
+      [x, cy + Math.cos(a + g0) * r0, cz + Math.sin(a + g0) * r0], rim, [dir, 0, 0]);
   }
   discFace(out, fx + dir * 0.07, cy, cz, R * 0.20, dir, hub);      // hub cap
   for (let s = 0; s < 5; s++) {                                     // lug nuts
@@ -2212,8 +2260,8 @@ function buildCarMesh(body, paint, glowLights) {
   const topC = hex3(paint, 1.10);
   const dark = hex3(paint, 0.68);
   const seam = hex3(paint, 0.42);        // panel gaps read as darker paint
-  const glass = [0.08, 0.12, 0.19];
-  const glassTop = [0.15, 0.22, 0.33];
+  const glass = [0.05, 0.08, 0.13];
+  const glassTop = [0.11, 0.17, 0.27];
   const trimC = hex3("#1a1d24");
   const trimDeep = hex3("#0e1014");
   const lampDark = hex3("#0b0d11");
@@ -2465,6 +2513,29 @@ function buildCarMesh(body, paint, glowLights) {
     }
   }
 
+  // ---- stamped wheel-arch flares ----
+  // A body-coloured lip arcs over each wheel so the openings read as pressed
+  // steel with a flared edge instead of a plain box cut-out. The lip sits on
+  // (and slightly proud of) the lofted side, widening at the ends where the
+  // body tapers — the blistered-fender look.
+  for (const wz of wheelZ) {
+    const r = wheelR * 1.16;
+    const fxLip = widthAt(wz) + 0.06;
+    const cyW = wheelR;
+    const N = 8;
+    const tA = 0.14, tB = Math.PI - 0.14;
+    for (const sgn of [-1, 1]) {
+      for (let i = 0; i < N; i++) {
+        const u0 = tA + (tB - tA) * (i / N);
+        const u1 = tA + (tB - tA) * ((i + 1) / N);
+        strut(out,
+          [sgn * fxLip, cyW + Math.sin(u0) * r, wz + Math.cos(u0) * r],
+          [sgn * fxLip, cyW + Math.sin(u1) * r, wz + Math.cos(u1) * r],
+          0.5, 0.44, P);
+      }
+    }
+  }
+
   // ---- front fascia: bumper, splitter, grilles, lamps, plate ----
   {
     const fb = [];
@@ -2516,6 +2587,11 @@ function buildCarMesh(body, paint, glowLights) {
       for (const ox of [-headW * 0.2, headW * 0.2]) {
         discZ(out, dx + ox, lampY + lampH * 0.36, -hl - 0.33, lampH * 0.3, -1, hex3("#ffffff", 2.6));
       }
+      // slim LED daytime-running bar along the top of the lamp
+      const drl = [];
+      boxMesh(drl, headW * 0.84, 0.15, 0.12, hex3("#e9f3ff", 1.9), hex3("#e9f3ff", 1.9));
+      xlate(drl, dx, lampY + lampH * 0.6, -hl - 0.34);
+      out.push(...drl);
       const ind = [];
       boxMesh(ind, headW * 0.26, 0.3, 0.3, amber, amber);
       xlate(ind, dx + sgn * (headW * 0.5 + 0.14), lampY + 0.1, -hl - 0.02);
@@ -2584,6 +2660,14 @@ function buildCarMesh(body, paint, glowLights) {
         xlate(dv, dx + ox, tailY + tailH * 0.24, rear + 0.34);
         out.push(...dv);
       }
+      // reverse lamp inboard + amber indicator outboard in the lower lens
+      const rev = [];
+      boxMesh(rev, tailW * 0.13, tailH * 0.14, 0.1, [0.85, 0.88, 0.92], [0.85, 0.88, 0.92]);
+      xlate(rev, dx - sgn * tailW * 0.07, tailY + tailH * 0.26, rear + 0.34);
+      const tind = [];
+      boxMesh(tind, tailW * 0.075, tailH * 0.14, 0.1, [0.95, 0.55, 0.14], [0.95, 0.55, 0.14]);
+      xlate(tind, dx + sgn * tailW * 0.35, tailY + tailH * 0.26, rear + 0.34);
+      out.push(...rev, ...tind);
     }
     const strip = [];
     boxMesh(strip, last.w * 0.5, 0.24, 0.3, tailDim, tailDim);
@@ -2655,6 +2739,20 @@ function buildCarMesh(body, paint, glowLights) {
       const fz = wheelZ[1] - 2.6;
       discFace(out, -(widthAt(fz) + 0.03), 3.0, fz, 0.5, -1, hex3(paint, 0.75));
     }
+    // US-style side markers: amber up front, red at the rear
+    for (const sgn of [-1, 1]) {
+      const fzA = wheelZ[0] - wheelR * 1.3;
+      const mkA = [];
+      boxMesh(mkA, 0.12, 0.2, 0.62, amber, amber);
+      xlate(mkA, sgn * (widthAt(fzA) + 0.02), 2.0, fzA);
+      out.push(...mkA);
+      const rzA = wheelZ[1] + wheelR * 1.3;
+      const mkR = [];
+      const rmc = glowLights ? [1.5, 0.3, 0.24] : hex3("#d8443a");
+      boxMesh(mkR, 0.12, 0.2, 0.62, rmc, rmc);
+      xlate(mkR, sgn * (widthAt(rzA) + 0.02), 2.0, rzA);
+      out.push(...mkR);
+    }
   }
 
   // ---- side mirrors: stalk + housing + chrome mirror face ----
@@ -2681,6 +2779,11 @@ function buildCarMesh(body, paint, glowLights) {
       boxMesh(face, 0.1, 0.44, 0.55, chrome, chrome);
       xlate(face, sgn * (mx + 0.45), my + 0.09, mz - 0.05);
       out.push(...face);
+      // amber indicator repeater on the mirror's leading edge
+      const rep = [];
+      boxMesh(rep, 0.5, 0.1, 0.1, amber, amber);
+      xlate(rep, sgn * (mx + 0.1), my + 0.1, mz - 0.42);
+      out.push(...rep);
     }
   }
 
@@ -2724,7 +2827,7 @@ function buildCarMesh(body, paint, glowLights) {
     for (const sgn of [-1, 1]) {
       const si = [];
       boxMesh(si, 0.5, 1.5, 3.0, trimDeep, trimDeep);
-      xlate(si, sgn * (widthAt(4.6) - 0.1), 2.5, 4.6);
+      xlate(si, sgn * (widthAt(4.0) - 0.1), 2.5, 4.0);
       out.push(...si);
     }
   }
@@ -2736,6 +2839,11 @@ function buildCarMesh(body, paint, glowLights) {
     boxMesh(hs, 7.4, 0.09, 0.16, seam, seam);
     xlate(hs, 0, topAt(cowlZ) + 0.03, cowlZ - 0.15);
     out.push(...hs);
+    // cowl tray: the dark air-intake vent between hood and windscreen
+    const cv = [];
+    boxMesh(cv, 6.4, 0.07, 0.36, trimDeep, trimDeep);
+    xlate(cv, 0, topAt(cowlZ) - 0.02, cowlZ - 0.4);
+    out.push(...cv);
   }
 
   // ---- greenhouse pillars over the glass ----
@@ -2771,6 +2879,23 @@ function buildCarMesh(body, paint, glowLights) {
         [sgn * 0.2, c0.y0 + 0.5, c0.z + 1.15],
         0.12, 0.08, trimDeep);
     }
+    // window-surround trim hugging the glass base: chrome on the sedan,
+    // blackout on the sporty bodies
+    const trimWin = isSedan ? chrome : hex3("#15171c");
+    for (const sgn of [-1, 1]) {
+      for (let i = 0; i < cabinSl.length - 1; i++) {
+        const a = cabinSl[i], b = cabinSl[i + 1];
+        strut(out,
+          [sgn * (a.w + 0.03), a.y0 + 0.07, a.z],
+          [sgn * (b.w + 0.03), b.y0 + 0.07, b.z],
+          0.16, 0.15, trimWin);
+      }
+    }
+    // high-mounted centre brake light at the base of the rear screen
+    const ch = [];
+    boxMesh(ch, Math.min(2.4, cLast.w * 1.1), 0.17, 0.14, tailDim, tailDim);
+    xlate(ch, 0, cLast.y1 - 0.42, cLast.z + 0.07);
+    out.push(...ch);
   }
 
   // ---- shark-fin antenna ----

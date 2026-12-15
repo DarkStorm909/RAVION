@@ -716,7 +716,7 @@
     <div class="set-row">
       <div><div class="set-label">Camera</div><div class="set-hint" id="cam-hint">Classic follow cam</div></div>
       <div class="seg" id="seg-camera">
-        <button data-v="chase">Chase</button><button data-v="far">Far</button><button data-v="hood">Hood</button>
+        <button data-v="chase">Chase</button><button data-v="far">Far</button><button data-v="hood">Hood</button><button data-v="free">Free</button>
       </div>
     </div>
 
@@ -783,7 +783,7 @@
     <div class="set-row">
       <div><div class="set-label">Camera</div><div class="set-hint" id="pcam-hint">Classic follow cam</div></div>
       <div class="seg" id="pseg-camera">
-        <button data-v="chase">Chase</button><button data-v="far">Far</button><button data-v="hood">Hood</button>
+        <button data-v="chase">Chase</button><button data-v="far">Far</button><button data-v="hood">Hood</button><button data-v="free">Free</button>
       </div>
     </div>
     <div class="set-actions">
@@ -3376,14 +3376,32 @@ const cam = {
 // speed view. back/up are [idle, at top speed] in world units (1 = 1 cm);
 // fov likewise in degrees; lead is how far ahead the view aims.
 const CAM_MODES = {
-  chase: { label: "Chase", back: [650, 880], up: [248, 218], fov: [61, 69], lead: 1600, leadY: 105, smooth: 9,  roll: 1 },
-  far:   { label: "Far",   back: [1100, 1420], up: [430, 375], fov: [57, 63], lead: 1750, leadY: 70, smooth: 6,  roll: 0.55 },
-  hood:  { label: "Hood",  back: null, up: null, fov: [66, 76], lead: 4200, leadY: 50, smooth: 16, roll: 1 },
+  chase: { label: "Chase", back: [650, 880], up: [248, 218], fov: [61, 69], lead: 1600, leadY: 105, smooth: 9,  roll: 1,
+    hint: "Classic follow cam" },
+  far:   { label: "Far",   back: [1100, 1420], up: [430, 375], fov: [57, 63], lead: 1750, leadY: 70, smooth: 6,  roll: 0.55,
+    hint: "High and wide — scenery view" },
+  hood:  { label: "Hood",  back: null, up: null, fov: [66, 76], lead: 4200, leadY: 50, smooth: 16, roll: 1,
+    hint: "Bonnet mount — raw speed" },
+  // free-orbit cam: back/up are fallbacks only — the position is built from
+  // orbitCam (yaw/pitch/dist around the car) in updateCamera
+  free:  { label: "Free",  back: [650, 650], up: [240, 240], fov: [61, 66], lead: 0, leadY: 70, smooth: 14, roll: 0,
+    hint: "Free orbit — Q/E swing, R/F tilt, Z/X zoom" },
 };
 function camMode() { return CAM_MODES[settings.camera] || CAM_MODES.chase; }
 
+// Free-orbit camera state: yaw swings around the car relative to the
+// direction of travel, pitch tilts, dist zooms. Left alone it drifts slowly
+// so touch devices still get a living view.
+const orbitCam = { yaw: 0, pitch: 0.3, dist: 650, idle: 99 };
+const camKeys = { yawL: false, yawR: false, pitchU: false, pitchD: false, zoomI: false, zoomO: false };
+const CAMKEYMAP = {
+  KeyQ: "yawL", KeyE: "yawR",
+  KeyR: "pitchU", KeyF: "pitchD",
+  KeyZ: "zoomI", KeyX: "zoomO",
+};
+
 function cycleCamera() {
-  const order = ["chase", "far", "hood"];
+  const order = ["chase", "far", "hood", "free"];
   const i = order.indexOf(settings.camera);
   settings.camera = order[(i + 1) % order.length];
   saveSettings();
@@ -3430,6 +3448,25 @@ function updateCamera(dt) {
   const car = roamMode ? roamPos() : playerWorldPos();
   const speedPct = clamp(speed / NITRO_MAX, 0, 1);
   const M = camMode();
+  const freeMode = settings.camera === "free";
+
+  // free-orbit controls: Q/E swing around the car, R/F tilt, Z/X zoom —
+  // then a slow cinematic drift once the player leaves the camera alone
+  if (freeMode) {
+    const rs = Math.min(dt, 0.1);
+    let touched = false;
+    if (camKeys.yawL) { orbitCam.yaw -= 1.9 * rs; touched = true; }
+    if (camKeys.yawR) { orbitCam.yaw += 1.9 * rs; touched = true; }
+    if (camKeys.pitchU) { orbitCam.pitch = clamp(orbitCam.pitch + 1.0 * rs, -0.15, 1.3); touched = true; }
+    if (camKeys.pitchD) { orbitCam.pitch = clamp(orbitCam.pitch - 1.0 * rs, -0.15, 1.3); touched = true; }
+    if (camKeys.zoomI) { orbitCam.dist = clamp(orbitCam.dist - 900 * rs, 420, 2600); touched = true; }
+    if (camKeys.zoomO) { orbitCam.dist = clamp(orbitCam.dist + 900 * rs, 420, 2600); touched = true; }
+    if (touched) orbitCam.idle = 0;
+    else {
+      orbitCam.idle += dt;
+      if (orbitCam.idle > 2.5) orbitCam.yaw += 0.14 * rs;
+    }
+  }
 
   // Rigid follow: carry the camera's exact frame-to-frame translation with the
   // car, then lerp only the *relative* offset. A pure lerp chases a moving
@@ -3449,7 +3486,31 @@ function updateCamera(dt) {
   const k = 1 - Math.exp(-dt * M.smooth * (1 + speedPct * 1.2));
 
   let want, lookAt;
-  if (roamMode) {
+  if (freeMode) {
+    // Free orbit: position on a sphere around the car, yaw measured against
+    // the direction of travel (road tangent in race, heading in the open
+    // world) so yaw 0 always sits directly behind the car.
+    let fx, fz;
+    if (roamMode) {
+      fx = Math.sin(roam.heading);
+      fz = Math.cos(roam.heading);
+    } else {
+      const c0 = segCenter(findSegment(position + PLAYER_Z - 600).index);
+      const c1 = segCenter(findSegment(position + PLAYER_Z + 600).index);
+      fx = c1[0] - c0[0];
+      fz = c1[2] - c0[2];
+      const fl = Math.hypot(fx, fz) || 1;
+      fx /= fl; fz /= fl;
+    }
+    const a = Math.atan2(-fx, -fz) + orbitCam.yaw;
+    const horiz = Math.cos(orbitCam.pitch) * orbitCam.dist;
+    want = [
+      car[0] + Math.sin(a) * horiz,
+      car[1] + 62 + Math.sin(orbitCam.pitch) * orbitCam.dist,
+      car[2] + Math.cos(a) * horiz,
+    ];
+    lookAt = [car[0], car[1] + 70, car[2]];
+  } else if (roamMode) {
     // open world: behind the heading, no track curvature to lead into
     const h = roam.heading, fx = Math.sin(h), fz = Math.cos(h);
     if (M.back === null) {
@@ -3492,8 +3553,10 @@ function updateCamera(dt) {
   const steerSway = steerIn * -0.010;
   const wantFov = M.fov[0] + speedPct * (M.fov[1] - M.fov[0]) + (nitroActive ? 6 : 0);
   cam.fov = lerp(cam.fov, (wantFov * Math.PI) / 180, 1 - Math.exp(-dt * 3));
-  cam.pos[0] += steerSway * 60 * speedPct;
-  cam.target[0] += steerSway * 220;
+  if (!freeMode) {
+    cam.pos[0] += steerSway * 60 * speedPct;
+    cam.target[0] += steerSway * 220;
+  }
 
   // camera roll: banks into steering and road curvature (or heading rate in
   // the open world) for a sense of g-force
@@ -4506,6 +4569,8 @@ const KEYMAP = {
 window.addEventListener("keydown", (e) => {
   const k = KEYMAP[e.code];
   if (k) { keys[k] = true; e.preventDefault(); }
+  const ck = CAMKEYMAP[e.code];
+  if (ck) { camKeys[ck] = true; e.preventDefault(); }
   if (e.code === "KeyP" || e.code === "Escape") togglePause();
   if (e.code === "KeyM") toggleMute();
   if (e.code === "KeyC") cycleCamera();
@@ -4517,9 +4582,13 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => {
   const k = KEYMAP[e.code];
   if (k) { keys[k] = false; e.preventDefault(); }
+  const ck = CAMKEYMAP[e.code];
+  if (ck) { camKeys[ck] = false; e.preventDefault(); }
 });
 window.addEventListener("blur", () => {
   keys.left = keys.right = keys.up = keys.down = keys.nitro = false;
+  camKeys.yawL = camKeys.yawR = camKeys.pitchU = camKeys.pitchD = false;
+  camKeys.zoomI = camKeys.zoomO = false;
   if (state === STATE.RACING) togglePause();
 });
 document.addEventListener("visibilitychange", () => {
@@ -5015,8 +5084,7 @@ function renderSettingsUI() {
   const ch = document.getElementById("cam-hint");
   if (ch) {
     const m = CAM_MODES[settings.camera] || CAM_MODES.chase;
-    ch.textContent = m.label === "Chase" ? "Classic follow cam"
-      : (m.label === "Far" ? "High and wide — scenery view" : "Bonnet mount — raw speed");
+    ch.textContent = m.hint || "Classic follow cam";
   }
 }
 
@@ -5056,8 +5124,7 @@ function renderPauseUI() {
   const pch = document.getElementById("pcam-hint");
   if (pch) {
     const m = CAM_MODES[settings.camera] || CAM_MODES.chase;
-    pch.textContent = m.label === "Chase" ? "Classic follow cam"
-      : (m.label === "Far" ? "High and wide — scenery view" : "Bonnet mount — raw speed");
+    pch.textContent = m.hint || "Classic follow cam";
   }
   const hint = document.getElementById("pq-hint");
   if (hint) {

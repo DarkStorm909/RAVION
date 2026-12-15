@@ -7,9 +7,10 @@ lives in a single `index.html`.
 The renderer is hand-written **WebGL 2** with no libraries: real perspective
 projection, real 3D meshes, per-vertex lighting with clearcoat and rim light,
 distance fog, headlights, dynamic sky, and a post-processing pipeline (MSAA,
-bloom, filmic tonemap and vignette). Pick from three camera angles — chase,
-far or bonnet mount — with a single key, choose one of three game modes
-(Race, Free Ride on clear roads, or Free Roam across an open world) and
+bloom, filmic tonemap and vignette). Pick from four camera angles — chase,
+far, bonnet mount or a free orbit cam — with a single key, choose one of
+three game modes (Race, Free Ride on clear roads, or Free Roam across an
+open world) and
 drive any of the seven cars in the garage.
 
 ![RAVION](screenshot.png)
@@ -59,12 +60,15 @@ python3 -m http.server 8080
   settings menu. The card also has a **MENU** button that returns to the
   title screen (and a matching one on the crash screen), so you can switch
   cars or game modes without finishing the race.
-- **Three camera angles** — *Chase* (the classic follow cam), *Far* (pulled
-  up and wide to show the car in the landscape) and *Hood* (bonnet mount for
-  a raw sense of speed). Cycle them with `C` or from the pause/settings card;
-  the choice persists. All three react to speed — the lens widens as you
-  accelerate, the view leads further into corners and the camera banks into
-  steering and curvature. A terrain-clearance clamp keeps the camera
+- **Four camera angles** — *Chase* (the classic follow cam), *Far* (pulled
+  up and wide to show the car in the landscape), *Hood* (bonnet mount for
+  a raw sense of speed) and *Free* (a free-orbit cam: `Q`/`E` swing around
+  the car, `R`/`F` tilt, `Z`/`X` zoom — left alone it drifts slowly, so it
+  works on touch too, and in Free Roam it pivots off the car's heading).
+  Cycle them with `C` or from the pause/settings card; the choice
+  persists. The speed-reactive modes widen the lens as you accelerate, lead
+  further into corners and bank into steering and curvature. A
+  terrain-clearance clamp keeps the camera
   hovering above the road, so steep descents no longer drop it inside the
   hillside. The follow itself is rigid: every frame the camera inherits the
   car's exact translation and only smooths the *offset* behind it, so the
@@ -137,7 +141,8 @@ python3 -m http.server 8080
     the new palette — vertex colours, lighting, fog and sky)
   - **Graphics quality** — *Low* / *Medium* / *High* presets plus a shadow
     toggle (see above)
-  - **Camera** — *Chase* / *Far* / *Hood* angle, same as the pause card
+  - **Camera** — *Chase* / *Far* / *Hood* / *Free* angle, same as the pause
+    card
   - **Difficulty** — *Easy* / *Normal* / *Hard*, changing traffic density
     (16 / 22 / 30 cars), traffic speed, top speed and score multiplier
   - **Sound effects**, **haptic feedback**, **camera shake**, **FPS counter**
@@ -186,6 +191,7 @@ python3 -m http.server 8080
 | Steer | `←` `→` / `A` `D` |
 | Nitro | `Shift` / `Space` |
 | Cycle camera | `C` |
+| Free cam swing / tilt / zoom | `Q` `E` / `R` `F` / `Z` `X` |
 | Pause | `P` / `Esc` |
 | Mute | `M` |
 

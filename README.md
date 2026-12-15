@@ -81,16 +81,25 @@ python3 -m http.server 8080
 - **Detailed car models** — bodies are lofted from chamfered cross-sections
   (so the flanks and shoulders catch light) and finished with panel seams,
   beltlines, chrome door handles, rocker skirts, side mirrors with chrome
-  faces, hood vents, a front splitter, a rear diffuser with fins and a wing
-  with endplates on the coupe. Every car gets bezelled head- and tail-lights
-  with amber indicators, projector eye lamps, twin grille intakes, number
-  plates front and rear, exhaust tips, an underbody plate, a shark-fin
-  antenna, fuel filler, hood and trunk shut lines, fender vents, A/B/C
-  pillars with wipers, and — depending on the body — rear-window louvers,
-  a ducktail spoiler, side intakes, canards and quad exhausts. Wheels are
-  proper assemblies: rounded tyre, dark barrel, polished lip, ten spokes,
-  hub cap, five lug nuts and a drilled brake rotor with a red caliper.
-  The greenhouse is a separate glass loft with a painted roof cap. Bodies
+  faces and amber indicator repeaters, hood vents, a cowl intake tray, a
+  front splitter, a rear diffuser with fins and a wing with endplates on
+  the coupe. Every car gets bezelled head- and tail-lights with amber
+  indicators, projector eye lamps, slim LED daytime-running bars, tail
+  lamps split into segments by dark dividers with reverse and indicator
+  cells, a high-mounted centre brake light, US-style side markers (amber
+  up front, red at the rear), twin grille intakes, number plates front and
+  rear, exhaust tips, an underbody plate, a shark-fin antenna, fuel filler,
+  hood and trunk shut lines, fender vents, A/B/C pillars with wipers and a
+  window-surround trim (chrome on the sedan, blackout on the sporty
+  bodies), and — depending on the body — rear-window louvers, a ducktail
+  spoiler, side intakes, canards and quad exhausts. Every wheel opening is
+  framed by a stamped body-coloured arch flare, and the wheels are proper
+  assemblies: banded tyre tread with recessed circumferential grooves and
+  a sidewall bead, dark barrel, polished lip, ten split spokes splayed at
+  the rim, hub cap, five lug nuts and a drilled brake rotor with a red
+  caliper. Paint is shaded with a metallic-flake sparkle and a horizon
+  band in its environment reflection, over darker tinted glass. The
+  greenhouse is a separate glass loft with a painted roof cap. Bodies
   come in seven shapes — coupe, muscle, supercar, sedan, hatch, van and
   box truck — and traffic reuses the same builder across all of them.
   Trees come in three silhouettes (tall pine, squat pine, clustered

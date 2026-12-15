@@ -1196,7 +1196,11 @@ void main() {
   float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5) * back;
   col += uSunCol * rim * (0.07 + 0.28 * uSpecular);
 
-  col = mix(col, base, uEmissive);
+  // lamp lenses carry HDR vertex colours (>1): they self-illuminate even
+  // when the rest of the car is drawn shaded (uEmissive = 0), so the bloom
+  // pass picks them up as glowing head/tail lights
+  float mc = max(base.r, max(base.g, base.b));
+  col = mix(col, base, max(uEmissive, step(1.005, mc)));
 
   // hero fill: a gentle lamp on the player car so it never reads as a black
   // blob at night (it is backlit by the default sun direction)
@@ -2123,10 +2127,13 @@ function buildCarMesh(body, paint, glowLights) {
   const tyre = hex3("#14161b");
   const rim = hex3("#9ba5b3");
   const hub = hex3("#2f3540");
-  const tailCol = glowLights ? hex3("#ff5a4e", 1.7) : hex3("#cf3a30");
-  const tailDim = glowLights ? hex3("#ff9a86", 1.2) : hex3("#e8635a");
-  const headCol = glowLights ? hex3("#fff4d4", 1.45) : hex3("#e6ecf4");
-  const amber = hex3("#ffb347");
+  // HDR lens colours: the tail lamps push R hard so the bloom pass fires,
+  // while G/B stay low so the tonemapped core reads red instead of washing
+  // out to white (hex3's uniform multiplier can't keep that balance)
+  const tailCol = glowLights ? [3.0, 0.25, 0.18] : hex3("#cf3a30");
+  const tailDim = glowLights ? [2.2, 0.42, 0.34] : hex3("#e8635a");
+  const headCol = glowLights ? hex3("#fff4d4", 2.2) : hex3("#e6ecf4");
+  const amber = glowLights ? hex3("#ffb347", 1.6) : hex3("#ffb347");
   const chrome = hex3("#c9d2dc");
   const plateC = hex3("#dde3ea");
 
@@ -2750,7 +2757,7 @@ function tintCarMesh(body, colorHex) {
   const key = body + colorHex;
   let m = carMeshCache.get(key);
   if (!m) {
-    m = makeBuf(buildCarMesh(body, colorHex, false));
+    m = makeBuf(buildCarMesh(body, colorHex, true));
     carMeshCache.set(key, m);
   }
   return m;
@@ -2894,6 +2901,13 @@ function updateCamera(dt) {
     cam.pos[0] += (Math.random() - 0.5) * sa * 9;
     cam.pos[1] += (Math.random() - 0.5) * sa * 6;
   }
+
+  // terrain clearance: with fixed height offsets a steep descent would drop
+  // the camera below the road surface behind the car — inside the hill.
+  // Clamp it to hover above whatever it is flying over.
+  const cOff = (cam.pos[0] - centreXAt(cam.pos[2])) / R_HALF;
+  const minY = surfaceYAt(cam.pos[2], cOff) + 110;
+  if (cam.pos[1] < minY) cam.pos[1] = minY;
 }
 // ---- main render ----
 function render3D(dt) {
@@ -2973,7 +2987,10 @@ function render3D(dt) {
   // headlights come on as the world gets dark
   const nightI = PAL.stars > 0.5 ? 0.72 : (PAL.theme === "sunset" ? 0.42 : (PAL.theme === "rain" ? 0.46 : 0.15));
   const ppos = playerWorldPos();
-  gl.uniform3f(locMain.uHeadPos, ppos[0], ppos[1] + 62, ppos[2] - 120);
+  // headlight origin sits just ahead of the front bumper (the car faces +Z
+  // after its rotY(PI)); placing it behind the nose made the pool spill onto
+  // the car itself — a glow blob in the middle of the body
+  gl.uniform3f(locMain.uHeadPos, ppos[0], ppos[1] + 62, ppos[2] + 152);
   gl.uniform3f(locMain.uHeadDir, 0, -0.13, 1);
   gl.uniform1f(locMain.uHeadI, nightI);
 

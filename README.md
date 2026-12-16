@@ -44,7 +44,9 @@ python3 -m http.server 8080
   Headlamps and tail lamps are self-illuminating HDR lenses that glow
   through the bloom pass, and after dark the headlights throw a real pool
   of light on the road ahead — starting in front of the bumper, so the
-  beam never washes over the car itself.
+  beam never washes over the car itself. Lamp states (beam, brake,
+  indicators, reverse) are driven per draw range, so one shared shader
+  renders every car's lighting.
 - **Post-processing pipeline** — on the *High* preset the scene renders into a
   4x multisampled framebuffer, resolves into a texture, and runs a bright-pass
   bloom (quarter-resolution, 9-tap cross blur) before a composite pass applies
@@ -86,7 +88,19 @@ python3 -m http.server 8080
   cross-sections shaded with smooth per-vertex normals, so flanks,
   shoulders and rooflines curve into the light instead of faceting, and
   the paint fades from a bright roof to darker sills in one gradient.
-  They are finished with panel seams,
+  The cross-sections use an asymmetric corner radius — a generous top
+  radius for the rounded shoulder of stamped steel, a tighter one at the
+  rocker — and every wheel opening is a real sculpted arch: the shell's
+  lower edge lifts over each wheel along a circular arc, with a dark
+  wheel-house curtain behind the tyre, so the flanks open around the
+  wheels instead of running flat to the ground. Paint carries a
+  car-space grain texture glued to the bodywork (it never swims while
+  driving) under the metallic-flake sparkle. Every cabin has a fully
+  modelled interior — carpeted floor on the deck, dashboard with
+  instrument binnacle and centre stack, a segmented steering wheel on
+  its column, bucket seats with backrests sized to the roofline, a rear
+  bench, centre console with shifter, door cards and a rear-view mirror
+  — read through semi-transparent tinted glass. They are finished with panel seams,
   beltlines, chrome door handles, rocker skirts, side mirrors with chrome
   faces and amber indicator repeaters, hood vents, a cowl intake tray, a
   front splitter, a rear diffuser with fins and a wing with endplates on
@@ -136,8 +150,21 @@ python3 -m http.server 8080
     cross-country (grass slows you down), with a soft world edge instead
     of walls. The HUD drops the score and the pause card gains a **MENU**
     button to get back to the title screen.
-- **Headlights** — a real light cone that paints the road ahead, fading up
-  automatically as the world gets dark.
+- **Fully functional lamps** — every car's lights actually work, switched
+  live on the GPU by per-range colour boosts (no mesh rebuilds, so all the
+  traffic blinks independently). **Headlights**: a real light cone paints
+  the road ahead and fades up automatically as the world gets dark; `L`
+  cycles auto → on → off so you can force them in daylight, and `K`
+  toggles the high beam — brighter and flatter down the road. The lens
+  clusters glow when lit and go dark-lensed when off. **Tail lights**:
+  running lights come up with the headlights, the brakes (and the
+  high-mounted centre strip) flare full-bright on `↓`, and the reverse
+  lamps white-light when you back up. **Indicators**: the turn signals
+  arm themselves when you hold a steer and release when you centre the
+  wheel — front, rear and mirror repeater on that side flash at 2 Hz —
+  with dark amber lenses the rest of the time. Traffic reacts too: brake
+  lights flash when a free-roam car is shoved, and every AI car runs its
+  headlights after dark.
 - **Five time-of-day / weather themes** — *day*, *sunset*, *night*, *rain*
   and *snow*. Each one repaints the entire world: sky, sun or moon, drifting
   clouds, grass, asphalt, rumble strips and trees. The sky is a real
@@ -204,6 +231,8 @@ python3 -m http.server 8080
 | Steer | `←` `→` / `A` `D` |
 | Nitro | `Shift` / `Space` |
 | Cycle camera | `C` |
+| Lights (auto / on / off) | `L` |
+| High beam | `K` |
 | Free cam swing / tilt / zoom | `Q` `E` / `R` `F` / `Z` `X` |
 | Pause | `P` / `Esc` |
 | Mute | `M` |

@@ -1126,10 +1126,12 @@ uniform mat3 uNrmMat;
 out vec3 vWorld;
 out vec3 vNrm;
 out vec3 vCol;
+out vec3 vLocal;
 
 void main() {
   vec4 w = uModel * vec4(aPos, 1.0);
   vWorld = w.xyz;
+  vLocal = aPos;
   vNrm = normalize(uNrmMat * aNrm);
   vCol = aCol;
   gl_Position = uProj * uView * w;
@@ -1140,6 +1142,7 @@ precision highp float;
 in vec3 vWorld;
 in vec3 vNrm;
 in vec3 vCol;
+in vec3 vLocal;
 out vec4 outColor;
 
 uniform vec3 uCamPos;
@@ -1163,6 +1166,8 @@ uniform float uFogMix;    // 0 = no fog (ground shadows), 1 = normal
 uniform float uShadow;    // 1 = ground-shadow pass (radial alpha from vCol.r)
 uniform sampler2D uNoise; // tileable procedural detail texture
 uniform float uDetail;    // 0..1 strength of world-space surface grain
+uniform float uLocalD;    // 0..1 car-space paint grain (glued to the body)
+uniform float uBoost;     // per-range vertex-colour multiplier (lamp states)
 uniform vec3 uRoadA;      // tarmac band colours (to recognise road fragments)
 uniform vec3 uRoadB;
 uniform float uWet;       // 0..1 wet-road sky reflection (themes' roadShine)
@@ -1184,7 +1189,7 @@ void main() {
   vec3 envc = mix(uSkyBot, uSkyTop, clamp(N.y * 1.6 + 0.4, 0.0, 1.0));
   float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
 
-  vec3 base = vCol;
+  vec3 base = vCol * uBoost;
   float camDist = length(uCamPos - vWorld);
 
   // World-space procedural surface detail: a tileable noise texture sampled
@@ -1216,6 +1221,16 @@ void main() {
     base *= 1.0 + grain * k;
     // faint warm/cool variation so surfaces don't read as a single flat hue
     base *= mix(vec3(1.0), vec3(1.032, 1.0, 0.962), (nt.g - 0.5) * k * 0.7);
+  }
+
+  // Car-space paint grain: sampled in the model's own coordinates so the
+  // texture is glued to the bodywork and never swims while driving.
+  if (uLocalD > 0.001) {
+    float p1 = texture(uNoise, vLocal.zy * 0.42).r;
+    float p2 = texture(uNoise, vLocal.xz * 0.42 + vec2(0.37, 0.19)).g;
+    float p3 = texture(uNoise, vLocal.xy * 0.07 + vec2(0.61, 0.83)).b;
+    float pg = (p1 - 0.5) * 0.42 + (p2 - 0.5) * 0.34 + (p3 - 0.5) * 0.50;
+    base *= 1.0 + pg * uLocalD;
   }
 
   vec3 col = base * (amb + diffuse);
@@ -1554,7 +1569,7 @@ function initGL(canvas) {
   progPost = linkNoAttr(POST_VS, POST_FS);
   progBloom = linkNoAttr(BLOOM_VS, BLOOM_FS);
 
-  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow","uNoise","uDetail","uRoadA","uRoadB","uWet"])
+  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow","uNoise","uDetail","uLocalD","uBoost","uRoadA","uRoadB","uWet"])
     locMain[n] = gl.getUniformLocation(progMain, n);
   for (const n of ["uSkyTop","uSkyBot","uHorizon","uSunDir","uSunCol","uSunSize","uSunGlow","uStars","uRes","uTime","uMoon","uCamFwd","uCamRight","uCamUp","uTanHalf","uAspect","uClouds","uCloudCol","uCloudShade"])
     locSky[n] = gl.getUniformLocation(progSky, n);
@@ -2215,11 +2230,15 @@ function wheelAt(out, cx, cz, R, w, tyre, rim, hub, calCol) {
 
 // Cross-section of a lofted body: 8 points, chamfered corners.
 function slicePts(s) {
-  const c = Math.min(s.c || 0, s.w * 0.9, (s.y1 - s.y0) * 0.45);
+  // Asymmetric corner radii: a generous top radius gives the rounded
+  // shoulder of stamped steel, a tighter bottom radius keeps the rocker
+  // taut — one symmetric radius reads as a pillow-shaped box.
+  const cT = Math.min(s.c || 0, s.w * 0.9, (s.y1 - s.y0) * 0.45);
+  const cB = Math.min(cT * 0.58, s.w * 0.9, (s.y1 - s.y0) * 0.45);
   const w = s.w, y0 = s.y0, y1 = s.y1;
   const pts = [];
   const K = 5; // points per corner arc (4 segments) — rounder silhouette
-  const arc = (ax, ay, a0, a1) => {
+  const arc = (ax, ay, a0, a1, c) => {
     for (let i = 0; i < K; i++) {
       const a = a0 + (a1 - a0) * (i / (K - 1));
       pts.push([ax + c * Math.cos(a), ay + c * Math.sin(a)]);
@@ -2229,14 +2248,14 @@ function slicePts(s) {
     pts.push([(x0 + x1) / 2, (y_0 + y_1) / 2]); // smooth shading stays flat
   };
   // CCW from the bottom-right corner, matching the legacy winding
-  arc(w - c, y0 + c, -Math.PI / 2, 0);        // bottom-right curve
-  side(w, y0 + c, w, y1 - c);                 // right flank
-  arc(w - c, y1 - c, 0, Math.PI / 2);         // top-right curve
-  side(w - c, y1, -w + c, y1);                // roof edge
-  arc(-w + c, y1 - c, Math.PI / 2, Math.PI);  // top-left curve
-  side(-w, y1 - c, -w, y0 + c);               // left flank
-  arc(-w + c, y0 + c, Math.PI, Math.PI * 1.5);// bottom-left curve
-  side(-w + c, y0, w - c, y0);                // sill edge
+  arc(w - cB, y0 + cB, -Math.PI / 2, 0, cB);        // bottom-right curve
+  side(w, y0 + cB, w, y1 - cT);                     // right flank
+  arc(w - cT, y1 - cT, 0, Math.PI / 2, cT);         // top-right curve
+  side(w - cT, y1, -w + cT, y1);                    // roof edge
+  arc(-w + cT, y1 - cT, Math.PI / 2, Math.PI, cT);  // top-left curve
+  side(-w, y1 - cT, -w, y0 + cB);                   // left flank
+  arc(-w + cB, y0 + cB, Math.PI, Math.PI * 1.5, cB);// bottom-left curve
+  side(-w + cB, y0, w - cB, y0);                    // sill edge
   return pts;
 }
 
@@ -2304,6 +2323,9 @@ function loftBody(out, slices, col, top, bottom) {
 
 function buildCarMesh(body, paint, glowLights) {
   const out = [];
+  // Switchable lamp ranges: drawn with their own vertex-colour boost so
+  // brake / indicators / reverse / beams change state without rebuilds.
+  const G = { head: [], run: [], brake: [], rev: [], indL: [], indR: [], glass: [] };
   const P = hex3(paint);
   const topC = hex3(paint, 1.10);
   const dark = hex3(paint, 0.68);
@@ -2534,10 +2556,171 @@ function buildCarMesh(body, paint, glowLights) {
     return cabinSl[cabinSl.length - 1][key];
   };
 
+  // ---- sculpt real wheel arches into the shell's lower edge ----
+  // The loft ring's bottom edge (y0) is lifted over each wheel along a
+  // circular arc, so the flank opens below the arch line and the tyre sits
+  // in a pressed opening instead of a flat-sided box. Everything (curtain,
+  // flares, detail placement) reads this profile, so it is computed once
+  // against a snapshot of the untouched table.
+  const archSrc = bodySl.slice();
+  const archHalf = wheelR * 1.30;
+  const snapAt = (z, key) => {
+    if (z <= archSrc[0].z) return archSrc[0][key];
+    for (let i = 0; i < archSrc.length - 1; i++) {
+      const a = archSrc[i], b = archSrc[i + 1];
+      if (z <= b.z) {
+        const t = (z - a.z) / ((b.z - a.z) || 1);
+        return a[key] + (b[key] - a[key]) * t;
+      }
+    }
+    return archSrc[archSrc.length - 1][key];
+  };
+  const archLift = (z) => {
+    let y = 0;
+    for (const wz of wheelZ) {
+      const d = Math.abs(z - wz);
+      if (d >= archHalf) continue;
+      const base = snapAt(z, "y0");
+      // never reach past the beltline: low bodies (the super) get a lower arch
+      const top = Math.min(wheelR * 2.0 + 0.16, snapAt(z, "y1") - 0.55);
+      if (top <= base) continue;
+      const k = 1 - (d / archHalf) * (d / archHalf);
+      y = Math.max(y, base + (top - base) * Math.sqrt(k));
+    }
+    return y;
+  };
+  {
+    const next = archSrc.map((s) => ({ ...s, y0: Math.max(s.y0, archLift(s.z)) }));
+    // extra slices along each arc so the opening reads round, not notched
+    for (const wz of wheelZ) {
+      for (const u of [1, 0.74, 0.48, 0.24, 0]) {
+        for (const sg of [-1, 1]) {
+          const z = wz + sg * archHalf * u;
+          if (z <= archSrc[0].z + 0.35 || z >= archSrc[archSrc.length - 1].z - 0.35) continue;
+          if (next.some((s) => Math.abs(s.z - z) < 0.36)) continue;
+          next.push({
+            z,
+            w: snapAt(z, "w"),
+            y0: Math.max(snapAt(z, "y0"), archLift(z)),
+            y1: snapAt(z, "y1"),
+            c: snapAt(z, "c"),
+          });
+        }
+      }
+    }
+    next.sort((a, b) => a.z - b.z);
+    bodySl = next;
+  }
+
   // ---- shell ----
   loftBody(out, bodySl, P, topC, dark);
-  if (cabinSl) loftBody(out, cabinSl, glass, glassTop, glass);
+  if (cabinSl) loftBody(G.glass, cabinSl, glass, glassTop, glass);
   if (roofSl)  loftBody(out, roofSl, P, topC, dark);
+
+  // ---- interior: floor, dash, wheel, seats, console (read through the glass) ----
+  // The cabin floor rides ON the body's top deck: the body loft is a closed
+  // shell, so anything below its roofline would be sealed inside and
+  // invisible through the glass. Seat heights clamp to the local roofline.
+  if (cabinCar) {
+    const iz0 = cabinSl[0].z + 0.6, iz1 = cabinSl[cabinSl.length - 1].z - 0.5;
+    const midZ = (cabinSl[0].z + cabinSl[cabinSl.length - 1].z) / 2;
+    const fy = topAt(midZ) + 0.06;        // floor = painted deck + carpet
+    const cabW = cabinSl.reduce((m, s) => Math.min(m, s.w), 99);
+    const roofY = (z) => cabAt(z, "y1");  // local greenhouse height
+    const inDark = hex3("#191c21"), inMid = hex3("#23272e"), inSeat = hex3("#2b3038");
+    // floor pan
+    const fl = [];
+    boxMesh(fl, (cabW - 0.26) * 2, 0.16, iz1 - iz0, inDark, inDark);
+    xlate(fl, 0, fy, (iz0 + iz1) / 2);
+    out.push(...fl);
+    // dashboard tucked under the windscreen
+    const dashZ = cabinSl[0].z + 1.15;
+    const dashTop = fy + 0.55;
+    const db = [];
+    boxMesh(db, (cabW - 0.35) * 2, dashTop - (fy + 0.05), 1.35, inMid, inMid);
+    xlate(db, 0, fy + 0.05, dashZ);
+    out.push(...db);
+    // instrument binnacle ahead of the driver + centre stack
+    const bin = [];
+    boxMesh(bin, 1.5, 0.38, 0.6, inDark, inDark);
+    xlate(bin, -1.5, dashTop - 0.04, dashZ + 0.55);
+    out.push(...bin);
+    const stack = [];
+    boxMesh(stack, 1.0, 0.5, 0.5, inDark, inDark);
+    xlate(stack, 0.35, dashTop - 0.42, dashZ + 0.6);
+    out.push(...stack);
+    // steering wheel: segmented ring tilted toward the driver, spokes, hub
+    {
+      const wc = [-1.5, fy + 0.6, dashZ + 1.05];
+      const r = 0.5, tilt = 0.42;
+      const ringP = (a, rr) => [wc[0] + Math.cos(a) * rr,
+        wc[1] + Math.sin(a) * rr * Math.cos(tilt),
+        wc[2] + Math.sin(a) * rr * Math.sin(tilt)];
+      let prev = null;
+      for (let i = 0; i <= 8; i++) {
+        const p = ringP((i / 8) * Math.PI * 2, r);
+        if (prev) strut(out, prev, p, 0.1, 0.075, inMid);
+        prev = p;
+      }
+      for (const a of [0, Math.PI * 0.66, -Math.PI * 0.66])
+        strut(out, wc, ringP(a, r * 0.92), 0.12, 0.07, inMid);
+      const hubB = [];
+      boxMesh(hubB, 0.4, 0.28, 0.16, inDark, inDark);
+      xlate(hubB, wc[0], wc[1], wc[2]);
+      out.push(...hubB);
+      strut(out, [wc[0], wc[1], wc[2] + 0.1], [wc[0], wc[1] + 0.06, dashZ + 0.25], 0.14, 0.12, inDark);
+    }
+    // front seats: cushion + backrest sized to clear the roofline
+    for (const sx of [-1.55, 1.55]) {
+      const sz = iz0 + 2.4;
+      const cu = [];
+      boxMesh(cu, 1.5, 0.44, 1.85, inSeat, inSeat);
+      xlate(cu, sx, fy + 0.16, sz);
+      out.push(...cu);
+      const bkH = clamp(roofY(sz + 1.05) - 0.14 - (fy + 0.5), 0.7, 1.25);
+      const bk = [];
+      boxMesh(bk, 1.5, bkH, 0.42, inSeat, inSeat);
+      xlate(bk, sx, fy + 0.5, sz + 1.05);
+      out.push(...bk);
+    }
+    // rear bench
+    const rz = iz0 + (iz1 - iz0) * 0.62;
+    const rc = [];
+    boxMesh(rc, (cabW - 0.5) * 2, 0.4, 1.6, inSeat, inSeat);
+    xlate(rc, 0, fy + 0.16, rz);
+    out.push(...rc);
+    const rbH = clamp(roofY(rz + 0.9) - 0.14 - (fy + 0.44), 0.5, 0.95);
+    const rb2 = [];
+    boxMesh(rb2, (cabW - 0.5) * 2, rbH, 0.4, inSeat, inSeat);
+    xlate(rb2, 0, fy + 0.44, rz + 0.9);
+    out.push(...rb2);
+    // centre console + shifter
+    const cns = [];
+    boxMesh(cns, 0.95, 0.44, 3.0, inMid, inMid);
+    xlate(cns, 0.15, fy + 0.16, iz0 + 2.6);
+    out.push(...cns);
+    strut(out, [0.15, fy + 0.6, iz0 + 2.9], [0.15, fy + 0.95, iz0 + 2.72], 0.12, 0.1, inDark);
+    const knob = [];
+    boxMesh(knob, 0.26, 0.22, 0.26, inMid, inMid);
+    xlate(knob, 0.15, fy + 0.9, iz0 + 2.7);
+    out.push(...knob);
+    // door cards along the cabin sides, capped below the roofline
+    const cardTop = Math.min(roofY((iz0 + iz1) / 2) - 0.1, cabinSl[0].y0 + 2.4);
+    const cardH = cardTop - fy;
+    for (const sgn of [-1, 1]) {
+      const dc = [];
+      boxMesh(dc, 0.16, cardH, Math.max(2.0, (iz1 - iz0) - 0.8), inMid, inMid);
+      xlate(dc, sgn * (cabW - 0.24), fy, (iz0 + iz1) / 2);
+      out.push(...dc);
+    }
+    // rear-view mirror hanging from the roof front
+    if (roofSl) {
+      const mv = [];
+      boxMesh(mv, 0.85, 0.26, 0.14, inDark, inDark);
+      xlate(mv, 0, roofSl[0].y0 - 0.34, roofSl[0].z + 0.55);
+      out.push(...mv);
+    }
+  }
 
   // ---- underbody plate: closes the sills so the car never reads hollow ----
   {
@@ -2547,16 +2730,27 @@ function buildCarMesh(body, paint, glowLights) {
     out.push(...u);
   }
 
-  // ---- wheels in dark arches ----
+  // ---- wheels in sculpted arches ----
   const trackHalf = 5 - wheelW * 0.5 - 0.04;
   const calCol = sporty ? hex3("#c23a2e") : hex3("#70767f");
   for (const wz of wheelZ) {
     for (const sgn of [-1, 1]) {
       const cx = sgn * trackHalf;
-      const arch = [];
-      boxMesh(arch, wheelW * 0.96, wheelR * 0.86, wheelR * 2.05, trimC, trimC);
-      xlate(arch, cx - sgn * wheelW * 0.05, wheelR * 0.66, wz);
-      out.push(...arch);
+      // wheel-house curtain: a dark wall at the wheel-centre plane filling
+      // the arch opening behind the tyre, so oblique views never see
+      // straight through the car. It follows the sculpted arch profile and
+      // vanishes at the arch edges where the rocker takes over.
+      const N = 8;
+      for (let i = 0; i < N; i++) {
+        const za = wz - archHalf + (2 * archHalf * i) / N;
+        const zb = wz - archHalf + (2 * archHalf * (i + 1)) / N;
+        const botA = snapAt(za, "y0"), botB = snapAt(zb, "y0");
+        const topA = archLift(za), topB = archLift(zb);
+        if (topA - botA < 0.03 && topB - botB < 0.03) continue;
+        quad(out,
+          [cx, botA, za], [cx, botB, zb], [cx, topB, zb], [cx, topA, za],
+          trimDeep, [sgn, 0, 0]);
+      }
       wheelAt(out, cx, wz, wheelR, wheelW, tyre, rim, hub, calCol);
     }
   }
@@ -2630,25 +2824,26 @@ function buildCarMesh(body, paint, glowLights) {
     const lampH = Math.max(0.6, (first.y1 - first.y0) * (isSuper ? 0.36 : 0.44));
     for (const sgn of [-1, 1]) {
       const dx = sgn * (first.w - headW * 0.5 - 0.3);
-      lampZ(out, dx, lampY, -hl - 0.04, headW, lampH, 0.5, lampDark, headCol, -1);
+      lampZ(G.head, dx, lampY, -hl - 0.04, headW, lampH, 0.5, lampDark, headCol, -1);
       // twin projector eyes proud of the lens
       for (const ox of [-headW * 0.2, headW * 0.2]) {
-        discZ(out, dx + ox, lampY + lampH * 0.36, -hl - 0.33, lampH * 0.3, -1, hex3("#ffffff", 2.6));
+        discZ(G.head, dx + ox, lampY + lampH * 0.36, -hl - 0.33, lampH * 0.3, -1, hex3("#ffffff", 2.6));
       }
       // slim LED daytime-running bar along the top of the lamp
       const drl = [];
       boxMesh(drl, headW * 0.84, 0.15, 0.12, hex3("#e9f3ff", 1.9), hex3("#e9f3ff", 1.9));
       xlate(drl, dx, lampY + lampH * 0.6, -hl - 0.34);
-      out.push(...drl);
+      G.run.push(...drl);
+      // front indicator — sgn<0 is the car's right flank (+X = car left)
       const ind = [];
       boxMesh(ind, headW * 0.26, 0.3, 0.3, amber, amber);
       xlate(ind, dx + sgn * (headW * 0.5 + 0.14), lampY + 0.1, -hl - 0.02);
-      out.push(...ind);
+      (sgn < 0 ? G.indR : G.indL).push(...ind);
     }
     // fog lamps in the lower bumper
     if (isMuscle || isSedan) {
       for (const sgn of [-1, 1]) {
-        lampZ(out, sgn * 3.1, 1.1, -hl - 0.02, 0.8, 0.62, 0.3, lampDark, headCol, -1);
+        lampZ(G.head, sgn * 3.1, 1.1, -hl - 0.02, 0.8, 0.62, 0.3, lampDark, headCol, -1);
       }
     }
     // number plate
@@ -2701,7 +2896,7 @@ function buildCarMesh(body, paint, glowLights) {
     const tailH = Math.max(0.7, (last.y1 - last.y0) * (isSuper ? 0.4 : 0.46));
     for (const sgn of [-1, 1]) {
       const dx = sgn * (last.w - tailW * 0.5 - 0.3);
-      lampZ(out, dx, tailY, rear + 0.04, tailW, tailH, 0.5, lampDark, tailCol, 1);
+      lampZ(G.brake, dx, tailY, rear + 0.04, tailW, tailH, 0.5, lampDark, tailCol, 1);
       for (const ox of [-tailW * 0.24, tailW * 0.24]) {
         const dv = [];
         boxMesh(dv, 0.14, tailH * 0.56, 0.1, lampDark, lampDark);
@@ -2715,12 +2910,13 @@ function buildCarMesh(body, paint, glowLights) {
       const tind = [];
       boxMesh(tind, tailW * 0.075, tailH * 0.14, 0.1, [0.95, 0.55, 0.14], [0.95, 0.55, 0.14]);
       xlate(tind, dx + sgn * tailW * 0.35, tailY + tailH * 0.26, rear + 0.34);
-      out.push(...rev, ...tind);
+      G.rev.push(...rev);
+      (sgn < 0 ? G.indR : G.indL).push(...tind);
     }
     const strip = [];
     boxMesh(strip, last.w * 0.5, 0.24, 0.3, tailDim, tailDim);
     xlate(strip, 0, tailY + tailH * 0.55, rear + 0.07);
-    out.push(...strip);
+    G.brake.push(...strip);
     // reflectors low in the bumper
     for (const sgn of [-1, 1]) {
       const rf = [];
@@ -2787,17 +2983,17 @@ function buildCarMesh(body, paint, glowLights) {
       const fz = wheelZ[1] - 2.6;
       discFace(out, -(widthAt(fz) + 0.03), 3.0, fz, 0.5, -1, hex3(paint, 0.75));
     }
-    // US-style side markers: amber up front, red at the rear
+    // US-style side markers: amber up front, red at the rear (reflector
+    // colours stay below the HDR glow threshold — they're static trim)
     for (const sgn of [-1, 1]) {
-      const fzA = wheelZ[0] - wheelR * 1.3;
+      const fzA = wheelZ[0] - wheelR * 1.45;
       const mkA = [];
-      boxMesh(mkA, 0.12, 0.2, 0.62, amber, amber);
+      boxMesh(mkA, 0.12, 0.2, 0.62, hex3("#ffb347"), hex3("#ffb347"));
       xlate(mkA, sgn * (widthAt(fzA) + 0.02), 2.0, fzA);
       out.push(...mkA);
-      const rzA = wheelZ[1] + wheelR * 1.3;
+      const rzA = wheelZ[1] + wheelR * 1.45;
       const mkR = [];
-      const rmc = glowLights ? [1.5, 0.3, 0.24] : hex3("#d8443a");
-      boxMesh(mkR, 0.12, 0.2, 0.62, rmc, rmc);
+      boxMesh(mkR, 0.12, 0.2, 0.62, hex3("#d8443a"), hex3("#d8443a"));
       xlate(mkR, sgn * (widthAt(rzA) + 0.02), 2.0, rzA);
       out.push(...mkR);
     }
@@ -2831,7 +3027,7 @@ function buildCarMesh(body, paint, glowLights) {
       const rep = [];
       boxMesh(rep, 0.5, 0.1, 0.1, amber, amber);
       xlate(rep, sgn * (mx + 0.1), my + 0.1, mz - 0.42);
-      out.push(...rep);
+      (sgn < 0 ? G.indR : G.indL).push(...rep);
     }
   }
 
@@ -2943,7 +3139,7 @@ function buildCarMesh(body, paint, glowLights) {
     const ch = [];
     boxMesh(ch, Math.min(2.4, cLast.w * 1.1), 0.17, 0.14, tailDim, tailDim);
     xlate(ch, 0, cLast.y1 - 0.42, cLast.z + 0.07);
-    out.push(...ch);
+    G.brake.push(...ch);
   }
 
   // ---- shark-fin antenna ----
@@ -3073,7 +3269,21 @@ function buildCarMesh(body, paint, glowLights) {
     out.push(...stack);
   }
 
-  return out;
+  // Pack everything into one interleaved buffer: opaque shell first, then
+  // the switchable lamp groups, glass last so its blended pass runs after
+  // all opaque car geometry.
+  const parts = [
+    ["shell", out], ["head", G.head], ["run", G.run], ["brake", G.brake],
+    ["rev", G.rev], ["indL", G.indL], ["indR", G.indR], ["glass", G.glass],
+  ];
+  const verts = [];
+  const ranges = [];
+  for (const [name, arr] of parts) {
+    if (!arr.length) continue;
+    ranges.push({ name, start: verts.length / 9, count: arr.length / 9 });
+    for (let i = 0; i < arr.length; i++) verts.push(arr[i]);
+  }
+  return { verts, ranges };
 }
 
 // ---------- Player car (hero model with nitro flames) ----------
@@ -3100,6 +3310,14 @@ function carIndex() {
 function buildPlayerMesh() {
   const def = carDef(settings.car);
   return buildCarMesh(def.id, def.paint, true);
+}
+
+// Upload a buildCarMesh() result, keeping the range table on the GL object
+// so drawCarMesh() can boost lamp groups independently.
+function carBuf(built) {
+  const m = makeBuf(built.verts);
+  m.ranges = built.ranges;
+  return m;
 }
 
 // ============================================================
@@ -3335,16 +3553,18 @@ function buildAllAssets() {
   updateLighting();
 
   // player
-  playerCarMesh = makeBuf(buildPlayerMesh());
+  playerCarMesh = carBuf(buildPlayerMesh());
 
   // traffic shapes, one mesh per body type; colour comes from the instance
   carMeshCache.clear();
   for (const body of CAR_BODIES) {
     // build in white so instance tinting produces the right colour
-    const verts = buildCarMesh(body, "#ffffff", false);
+    const built = buildCarMesh(body, "#ffffff", false);
     // recolour every emitted vertex to pure white, keep light colours readable
-    for (let k = 0; k < verts.length; k += 9) { verts[k + 6] = 1; verts[k + 7] = 1; verts[k + 8] = 1; }
-    carMeshCache.set(body, makeBuf(verts));
+    for (let k = 0; k < built.verts.length; k += 9) {
+      built.verts[k + 6] = 1; built.verts[k + 7] = 1; built.verts[k + 8] = 1;
+    }
+    carMeshCache.set(body, carBuf(built));
   }
 
   sceneryMesh.tree = [
@@ -3382,7 +3602,7 @@ function tintCarMesh(body, colorHex) {
   const key = body + colorHex;
   let m = carMeshCache.get(key);
   if (!m) {
-    m = makeBuf(buildCarMesh(body, colorHex, true));
+    m = carBuf(buildCarMesh(body, colorHex, true));
     carMeshCache.set(key, m);
   }
   return m;
@@ -3691,6 +3911,8 @@ function render3D(dt) {
   gl.bindTexture(gl.TEXTURE_2D, noiseTex);
   gl.uniform1i(locMain.uNoise, 0);
   gl.uniform1f(locMain.uDetail, 0.0);
+  gl.uniform1f(locMain.uLocalD, 0.0);
+  gl.uniform1f(locMain.uBoost, 1.0);
   gl.uniformMatrix4fv(locMain.uProj, false, proj);
   gl.uniformMatrix4fv(locMain.uView, false, view);
   gl.uniform3fv(locMain.uCamPos, cam.pos);
@@ -3707,8 +3929,9 @@ function render3D(dt) {
   gl.uniform3fv(locMain.uRoadB, hex3(PAL.road.dark));
   gl.uniform1f(locMain.uWet, q.wet ? (PAL.roadShine || 0) : 0);
 
-  // headlights come on as the world gets dark
+  // headlights come on as the world gets dark (L overrides: on / off)
   const nightI = PAL.stars > 0.5 ? 0.72 : (PAL.theme === "sunset" ? 0.42 : (PAL.theme === "rain" ? 0.46 : 0.15));
+  nightLevel = nightI;
   const inRoam = inRoamWorld();
   const ppos = inRoam ? roamPos() : playerWorldPos();
   // headlight origin sits just ahead of the front bumper (the car faces +Z
@@ -3717,9 +3940,13 @@ function render3D(dt) {
   // heading decides where "forward" is.
   const hfx = inRoam ? Math.sin(roam.heading) : 0;
   const hfz = inRoam ? Math.cos(roam.heading) : 1;
+  let headI = 0;
+  if (lightsMode === "on") headI = Math.max(nightI, 0.55);
+  else if (lightsMode === "auto" && nightI > 0.25) headI = nightI;
+  if (headI > 0 && highBeam) headI *= 1.85;
   gl.uniform3f(locMain.uHeadPos, ppos[0] + hfx * 152, ppos[1] + 62, ppos[2] + hfz * 152);
-  gl.uniform3f(locMain.uHeadDir, hfx * 0.99, -0.13, hfz * 0.99);
-  gl.uniform1f(locMain.uHeadI, nightI);
+  gl.uniform3f(locMain.uHeadDir, hfx * 0.99, (headI > 0 && highBeam) ? -0.05 : -0.13, hfz * 0.99);
+  gl.uniform1f(locMain.uHeadI, headI);
 
   drawList.length = 0;
 
@@ -3819,17 +4046,49 @@ function setCommon(emissive, specular, env, hero) {
   gl.uniform1f(locMain.uAlpha, 1);
   gl.uniform1f(locMain.uFogMix, 1);
   gl.uniform1f(locMain.uShadow, 0);
+  gl.uniform1f(locMain.uBoost, 1);
 }
 
 // Strength of the world-space grain for subsequent draws (0 = texture off).
 // detailScale lets the quality setting thin the grain out on weak GPUs.
 let detailScale = 1;
-function setDetail(v) { gl.uniform1f(locMain.uDetail, v * detailScale); }
+function setDetail(v) { gl.uniform1f(locMain.uDetail, v * detailScale); gl.uniform1f(locMain.uLocalD, 0); }
+
+// Car-space paint grain for the next draw (glued to the bodywork).
+function setLocalD(v) { gl.uniform1f(locMain.uLocalD, v); }
 
 function bindAndDraw(mesh) {
   if (!mesh || !mesh.count) return;
   gl.bindVertexArray(mesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+
+// Draw a car mesh range by range. Every range carries its own vertex-colour
+// boost, so lamps switch state (brake, indicators, reverse, beams) purely on
+// the GPU — no geometry rebuilds. The glass range is drawn last and blended
+// so the modelled interior shows through the windows.
+function drawCarMesh(mesh, boosts) {
+  if (!mesh || !mesh.count) return;
+  gl.bindVertexArray(mesh.vao);
+  if (!mesh.ranges) { gl.drawArrays(gl.TRIANGLES, 0, mesh.count); return; }
+  let glass = null;
+  for (const r of mesh.ranges) {
+    if (r.name === "glass") { glass = r; continue; }
+    const b = boosts && boosts[r.name] !== undefined ? boosts[r.name] : 1;
+    gl.uniform1f(locMain.uBoost, b);
+    gl.drawArrays(gl.TRIANGLES, r.start, r.count);
+  }
+  gl.uniform1f(locMain.uBoost, 1);
+  if (glass) {
+    gl.uniform1f(locMain.uAlpha, 0.5);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, glass.start, glass.count);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.uniform1f(locMain.uAlpha, 1);
+  }
 }
 
 function drawAt(mesh, model, emissive, spec, env) {
@@ -3950,6 +4209,41 @@ function drawScenery3D(pz) {
   }
 }
 
+// ---------- functional lamps ----------
+// L cycles auto → on → off, K toggles the high beam. Turn signals arm while
+// the steering is held and release when it centres; brakes and reverse follow
+// the inputs. Every state is a vertex-colour boost at draw time — no mesh
+// rebuilds, so each car can blink independently.
+let lightsMode = "auto";   // "auto" | "on" | "off"
+let highBeam = false;
+let blinkL = 0, blinkR = 0;   // steering-hold timers feeding the indicators
+let nightLevel = 0;           // darkness of the current theme, set per frame
+
+// Advance the blinker timers (call once per rendered frame).
+function updateLamps(dt) {
+  const steerIn = (keys.left ? -1 : 0) + (keys.right ? 1 : 0);
+  if (steerIn < 0) { blinkL += dt; blinkR = Math.max(0, blinkR - dt * 4); }
+  else if (steerIn > 0) { blinkR += dt; blinkL = Math.max(0, blinkL - dt * 4); }
+  else {
+    blinkL = Math.max(0, blinkL - dt * 4);
+    blinkR = Math.max(0, blinkR - dt * 4);
+  }
+}
+
+// Per-range boost table for one car. o: {lit, high, brake, rev, blinkL, blinkR}
+function lampBoosts(o) {
+  const blinkOn = (simClock * 2.0) % 1 < 0.5;   // 2 Hz indicator flash
+  return {
+    shell: 1,
+    head: o.lit ? (o.high ? 1.9 : 1.0) : 0.13,   // dark lens when off
+    run: 0.62,                                   // DRLs always awake
+    brake: o.brake ? 1.0 : (o.lit ? 0.5 : 0.15),
+    rev: o.rev ? 2.6 : 0.08,
+    indL: (o.blinkL && blinkOn) ? 4.5 : 0.10,
+    indR: (o.blinkR && blinkOn) ? 4.5 : 0.10,
+  };
+}
+
 function drawTraffic3D(pz) {
   const L = trackLength;
   for (const car of cars) {
@@ -3978,7 +4272,11 @@ function drawTraffic3D(pz) {
     gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
     setCommon(0, 0.55, 0.30);
     setDetail(0.16);
-    bindAndDraw(mesh);
+    setLocalD(0.4);
+    drawCarMesh(mesh, lampBoosts({
+      lit: nightLevel > 0.25, high: false, brake: false, rev: false,
+      blinkL: false, blinkR: false,
+    }));
   }
 }
 
@@ -4021,7 +4319,17 @@ function drawPlayer3D(dt) {
   gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
   setCommon(0, 0.9, 0.5, 0.36);
   setDetail(0.14);
-  bindAndDraw(playerCarMesh);
+  setLocalD(0.4);
+  updateLamps(dt);
+  const litNow = lightsMode === "on" || (lightsMode === "auto" && nightLevel > 0.25);
+  drawCarMesh(playerCarMesh, lampBoosts({
+    lit: litNow,
+    high: litNow && highBeam,
+    brake: !!keys.down,
+    rev: speed < -5,
+    blinkL: blinkL > 0.45,
+    blinkR: blinkR > 0.45,
+  }));
 
   // nitro flames out of the exhausts
   if (nitroActive) {
@@ -4623,6 +4931,11 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyP" || e.code === "Escape") togglePause();
   if (e.code === "KeyM") toggleMute();
   if (e.code === "KeyC") cycleCamera();
+  if (e.code === "KeyL") {
+    lightsMode = lightsMode === "auto" ? "on" : lightsMode === "on" ? "off" : "auto";
+    beep(740, 0.05, "square", 0.05);
+  }
+  if (e.code === "KeyK") { highBeam = !highBeam; beep(880, 0.05, "square", 0.05); }
   if (e.code === "Enter") {
     if (state === STATE.MENU || state === STATE.CRASHED) startRace();
     else if (state === STATE.PAUSED) togglePause();
@@ -5019,7 +5332,7 @@ function selectCar(delta) {
   const i = (carIndex() + delta + CARS.length) % CARS.length;
   settings.car = CARS[i].id;
   saveSettings();
-  playerCarMesh = makeBuf(buildPlayerMesh());
+  playerCarMesh = carBuf(buildPlayerMesh());
   renderMenuUI();
   beep(660, 0.06, "sine", 0.08);
 }
@@ -5658,7 +5971,9 @@ function updateRoamTraffic(dt) {
       roam.z -= (ddz / d) * (215 - d);
       speed *= 0.45;
       shake = Math.max(shake, 4.5);
+      c.brakeT = 0.9;          // the other driver stamps on the brakes
     }
+    if (c.brakeT > 0) c.brakeT = Math.max(0, c.brakeT - dt);
   }
   for (let n = 0; n < 2 && roamCars.length < ROAM_TRAFFIC_TARGET; n++) {
     spawnRoamCar();
@@ -6152,6 +6467,7 @@ function drawRoamTraffic() {
   const cpx = cam.pos[0], cpz = cam.pos[2];
   setCommon(0, 0.55, 0.30);
   setDetail(0.16);
+  setLocalD(0.4);
   for (const c of roamCars) {
     const dx = c.x - cpx, dz = c.z - cpz;
     if (dx * dx + dz * dz > 30000 * 30000) continue;
@@ -6162,7 +6478,10 @@ function drawRoamTraffic() {
         M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car))));
     gl.uniformMatrix4fv(locMain.uModel, false, model);
     gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
-    bindAndDraw(mesh);
+    drawCarMesh(mesh, lampBoosts({
+      lit: nightLevel > 0.25, high: false, brake: (c.brakeT || 0) > 0,
+      rev: false, blinkL: false, blinkR: false,
+    }));
   }
 }
 

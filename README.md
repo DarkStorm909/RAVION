@@ -39,8 +39,10 @@ python3 -m http.server 8080
   posts are all built from geometry, not sprites, and the road is a real ribbon
   that bends and climbs. Lighting is per-vertex with hemispheric ambient, a
   wrapped key light, a tight clearcoat highlight for paint and glass, a
-  back-light rim that catches silhouettes, and sky reflection on the car
-  paint. Every car and tree casts a soft contact shadow on the ground.
+  back-light rim that catches silhouettes, and true environment-map
+  reflections on the car paint — the sky, clouds and sun slide across
+  the bodywork as the camera orbits. Every car and tree casts a soft
+  contact shadow on the ground.
   Headlamps and tail lamps are self-illuminating HDR lenses that glow
   through the bloom pass, and after dark the headlights throw a real pool
   of light on the road ahead — starting in front of the bumper, so the
@@ -90,7 +92,12 @@ python3 -m http.server 8080
   the paint fades from a bright roof to darker sills in one gradient.
   The cross-sections use an asymmetric corner radius — a generous top
   radius for the rounded shoulder of stamped steel, a tighter one at the
-  rocker — and every wheel opening is a real sculpted arch: the shell's
+  rocker — and the whole cage is spline-refined before lofting: panel
+  tops are crowned into a gentle dome, the greenhouse leans inward with
+  tumblehome, flanks bow out between the arches, and each wheel opening
+  gains a fender haunch with a pinch at the waist, so the silhouette
+  reads as curved sheet metal from every angle. Every wheel opening is
+  a real sculpted arch: the shell's
   lower edge lifts over each wheel along a circular arc, with a dark
   wheel-house curtain behind the tyre, so the flanks open around the
   wheels instead of running flat to the ground. Paint carries a
@@ -120,9 +127,11 @@ python3 -m http.server 8080
   the rim, hub cap, five lug nuts and a drilled brake rotor with a red
   caliper; the carcass is a round 24-segment profile and the exhaust
   tips are real cylinders. Paint is shaded with a metallic-flake sparkle
-  and a horizon band in its environment reflection, over darker tinted
-  glass. The
-  greenhouse is a separate glass loft with a painted roof cap. Bodies
+  and true view-dependent reflections sampled from a per-theme
+  equirectangular environment map — sky gradient, horizon haze, clouds,
+  stars and the sun or moon all mirror across the clearcoat — over
+  darker tinted glass. The greenhouse is a separate glass loft with a
+  painted roof cap. Bodies
   come in seven shapes — coupe, muscle, supercar, sedan, hatch, van and
   box truck — and traffic reuses the same builder across all of them.
   Trees come in three silhouettes (tall pine, squat pine, clustered
@@ -273,7 +282,8 @@ follows every hill. Road chunks are uploaded as separate buffers and only the
 ones near the camera are submitted each frame.
 
 Everything is drawn with two hand-written GLSL programs: a lit shader (hemispheric
-ambient, key light with a wrap term, specular, fake sky reflection, distance fog,
+ambient, key light with a wrap term, specular, environment-map reflections,
+distance fog,
 a headlight cone and a soft-shadow mode) and a sky shader (world-space dome,
 horizon haze, sun or moon disc with core and glow, procedural cloud deck,
 twinkling stars, moon craters). Rain and snow use a third small program that

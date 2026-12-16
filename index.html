@@ -2132,7 +2132,7 @@ function grilleZ(out, x, yb, z, w, h, dir, frame, bar) {
 // spokes, a brake disc and caliper showing through the gaps, hub cap and
 // lug nuts — reads as a real wheel from any distance.
 function wheelAt(out, cx, cz, R, w, tyre, rim, hub, calCol) {
-  const seg = 18, hw = w / 2, cy = R;
+  const seg = 24, hw = w / 2, cy = R;
   const groove = hex3("#0a0b0e");
   // Tread built in bands: two recessed circumferential grooves with radial
   // walls, so the tyre reads as rubber with real tread, not a plain cylinder.
@@ -2216,38 +2216,86 @@ function wheelAt(out, cx, cz, R, w, tyre, rim, hub, calCol) {
 // Cross-section of a lofted body: 8 points, chamfered corners.
 function slicePts(s) {
   const c = Math.min(s.c || 0, s.w * 0.9, (s.y1 - s.y0) * 0.45);
-  return [
-    [ s.w - c, s.y0 ], [ s.w, s.y0 + c ], [ s.w, s.y1 - c ], [ s.w - c, s.y1 ],
-    [-s.w + c, s.y1 ], [-s.w, s.y1 - c ], [-s.w, s.y0 + c ], [-s.w + c, s.y0 ],
-  ];
+  const w = s.w, y0 = s.y0, y1 = s.y1;
+  const pts = [];
+  const K = 5; // points per corner arc (4 segments) — rounder silhouette
+  const arc = (ax, ay, a0, a1) => {
+    for (let i = 0; i < K; i++) {
+      const a = a0 + (a1 - a0) * (i / (K - 1));
+      pts.push([ax + c * Math.cos(a), ay + c * Math.sin(a)]);
+    }
+  };
+  const side = (x0, y_0, x1, y_1) => { // flat run with a mid vertex so
+    pts.push([(x0 + x1) / 2, (y_0 + y_1) / 2]); // smooth shading stays flat
+  };
+  // CCW from the bottom-right corner, matching the legacy winding
+  arc(w - c, y0 + c, -Math.PI / 2, 0);        // bottom-right curve
+  side(w, y0 + c, w, y1 - c);                 // right flank
+  arc(w - c, y1 - c, 0, Math.PI / 2);         // top-right curve
+  side(w - c, y1, -w + c, y1);                // roof edge
+  arc(-w + c, y1 - c, Math.PI / 2, Math.PI);  // top-left curve
+  side(-w, y1 - c, -w, y0 + c);               // left flank
+  arc(-w + c, y0 + c, Math.PI, Math.PI * 1.5);// bottom-left curve
+  side(-w + c, y0, w - c, y0);                // sill edge
+  return pts;
 }
 
 function loftBody(out, slices, col, top, bottom) {
   const topC = top || col, botC = bottom || col;
   const rings = slices.map(s => ({ z: s.z, pts: slicePts(s), cy: (s.y0 + s.y1) / 2 }));
+  const N = rings[0].pts.length;
+  // per-face normals first, then smooth per-vertex normals as their average
+  const fN = [];
+  for (let i = 0; i < rings.length - 1; i++) {
+    fN[i] = [];
+    const a = rings[i], b = rings[i + 1];
+    for (let k = 0; k < N; k++) {
+      const k1 = (k + 1) % N;
+      const p0 = [a.pts[k][0], a.pts[k][1], a.z];
+      const p1 = [a.pts[k1][0], a.pts[k1][1], a.z];
+      const p3 = [b.pts[k][0], b.pts[k][1], b.z];
+      let n = norm(cross(sub(p1, p0), sub(p3, p0)));
+      const mid = [(p0[0] + p1[0] + p3[0] + b.pts[k1][0]) / 4,
+                   (p0[1] + p1[1] + p3[1] + b.pts[k1][1]) / 4 - a.cy,
+                   (p0[2] + p1[2] + p3[2] + b.z) / 4 - a.z];
+      if (dot(n, mid) < 0) n = [-n[0], -n[1], -n[2]];
+      fN[i][k] = n;
+    }
+  }
+  const vN = (i, k) => {
+    let ax = 0, ay = 0, az = 0, n = 0;
+    const add = (ii, kk) => {
+      const f = fN[ii] && fN[ii][kk];
+      if (f) { ax += f[0]; ay += f[1]; az += f[2]; n++; }
+    };
+    add(i, k); add(i, (k - 1 + N) % N);
+    add(i - 1, k); add(i - 1, (k - 1 + N) % N);
+    return n ? norm([ax / n, ay / n, az / n]) : [0, 0, 1];
+  };
+  const colFor = (n) => (n[1] > 0.5 ? topC : (n[1] < -0.5 ? botC : col));
   for (let i = 0; i < rings.length - 1; i++) {
     const a = rings[i], b = rings[i + 1];
-    for (let k = 0; k < 8; k++) {
-      const k1 = (k + 1) % 8;
+    for (let k = 0; k < N; k++) {
+      const k1 = (k + 1) % N;
       const p0 = [a.pts[k][0], a.pts[k][1], a.z];
       const p1 = [a.pts[k1][0], a.pts[k1][1], a.z];
       const p2 = [b.pts[k1][0], b.pts[k1][1], b.z];
       const p3 = [b.pts[k][0], b.pts[k][1], b.z];
-      let n = norm(cross(sub(p1, p0), sub(p3, p0)));
-      const mid = [(p0[0] + p1[0] + p2[0] + p3[0]) / 4,
-                   (p0[1] + p1[1] + p2[1] + p3[1]) / 4 - a.cy,
-                   (p0[2] + p1[2] + p2[2] + p3[2]) / 4 - a.z];
-      if (dot(n, mid) < 0) n = [-n[0], -n[1], -n[2]];
-      const c = (k === 2 || k === 3 || k === 4) ? topC : ((k === 6 || k === 7) ? botC : col);
-      quad(out, p0, p1, p2, p3, c, n);
+      const n0 = vN(i, k), n1 = vN(i, k1), n2 = vN(i + 1, k1), n3 = vN(i + 1, k);
+      pushV(out, p0, n0, colFor(n0));
+      pushV(out, p1, n1, colFor(n1));
+      pushV(out, p2, n2, colFor(n2));
+      pushV(out, p0, n0, colFor(n0));
+      pushV(out, p2, n2, colFor(n2));
+      pushV(out, p3, n3, colFor(n3));
     }
   }
   const cap = (ring, dir) => {
-    const ctr = [0, ring.cy, ring.z];
-    for (let k = 0; k < 8; k++) {
+    const ctr = [0, ring.cy, ring.z], n = [0, 0, dir];
+    for (let k = 0; k < ring.pts.length; k++) {
       const p0 = [ring.pts[k][0], ring.pts[k][1], ring.z];
-      const p1 = [ring.pts[(k + 1) % 8][0], ring.pts[(k + 1) % 8][1], ring.z];
-      tri(out, ctr, p0, p1, col, [0, 0, dir]);
+      const p1 = [ring.pts[(k + 1) % ring.pts.length][0], ring.pts[(k + 1) % ring.pts.length][1], ring.z];
+      tri(out, ctr, p0, p1, col, n);
     }
   };
   cap(rings[0], -1);
@@ -2500,7 +2548,7 @@ function buildCarMesh(body, paint, glowLights) {
   }
 
   // ---- wheels in dark arches ----
-  const trackHalf = 5 - wheelW * 0.5 - 0.12;
+  const trackHalf = 5 - wheelW * 0.5 - 0.04;
   const calCol = sporty ? hex3("#c23a2e") : hex3("#70767f");
   for (const wz of wheelZ) {
     for (const sgn of [-1, 1]) {
@@ -2638,7 +2686,7 @@ function buildCarMesh(body, paint, glowLights) {
     const tipY = isSuper ? 0.78 : 0.52;
     for (const tx of tips) {
       const p = [];
-      cylZ(p, tx, tipY, rear - 0.7, tipR, 1.1, 10, chrome, trimDeep);
+      cylZ(p, tx, tipY, rear - 0.7, tipR, 1.1, 14, chrome, trimDeep);
       out.push(...p);
     }
     // number plate
@@ -3692,6 +3740,7 @@ function render3D(dt) {
     drawRoamGround();
     drawRoamShadows();
     drawRoamSprites();
+    drawRoamTraffic();
   } else {
     for (const c of roadChunks) {
       let d0 = c.z0 - pz, d1 = c.z1 - pz;
@@ -5372,16 +5421,20 @@ for (let i = 0; i < 9; i++) {
 // ============================================================
 
 // ============================================================
-//  FREE ROAM — an open world beyond the circuit: heading-based
-//  driving over a streaming height field, a grid of avenues,
-//  roadside buildings and scattered scenery.
+//  FREE ROAM — a full open world: a horizontal plain cut by a
+//  grid of wide four-lane avenues and two-lane side streets,
+//  dirt trails, block lakes, hill clusters, districts of varied
+//  buildings, sidewalks, street lights, crosswalks and AI
+//  traffic driving every road.
 // ============================================================
 const ROAM = {
-  CHUNK: 8000,     // world chunk size (units = cm-ish game scale)
-  GRID: 7,         // 7x7 chunks streamed around the car (~±28km view)
-  ROAD_GAP: 24000, // avenue spacing
-  ROAD_HALF: 170,  // avenue half-width (matches the race track's scale)
-  BOUND: 145000,   // soft world edge
+  CHUNK: 8000,      // world chunk size (units = cm-ish game scale)
+  GRID: 7,          // 7x7 chunks streamed around the car (~±28km view)
+  ROAD_GAP: 24000,  // major avenue spacing (four lanes)
+  ROAD_HALF: 300,   // major half-width → 600-wide road, four lanes
+  MINOR_GAP: 12000, // side-street spacing (majors sit on even indices)
+  MINOR_HALF: 120,  // side-street half-width → 240-wide road, two lanes
+  BOUND: 145000,    // soft world edge
 };
 const roam = {
   x: 0, z: 0, heading: 0,
@@ -5400,31 +5453,88 @@ function roamPos() {
   return [roam.x, roamY(roam.x, roam.z), roam.z];
 }
 
-// Height field: layered swells, flattened to y=0 within a wide corridor
-// around the avenue grid so the roads (and the terrain cells that carry
-// them — cells are 1000 units, so the flat band must span at least one full
-// cell or interpolation ramps bury the tarmac) stay drivable.
+// Nearest street line on each axis plus that line's half-width. Majors
+// (600 wide) sit on even indices of the 12000 lattice, side streets on
+// odd ones, so one round() gives both distance and road class.
+function roadInfo(x, z) {
+  const S = ROAM.MINOR_GAP;
+  const ix = Math.round(x / S), iz = Math.round(z / S);
+  return {
+    dx: Math.abs(x - ix * S), dz: Math.abs(z - iz * S),
+    hx: ((((ix % 2) + 2) % 2) === 0) ? ROAM.ROAD_HALF : ROAM.MINOR_HALF,
+    hz: ((((iz % 2) + 2) % 2) === 0) ? ROAM.ROAD_HALF : ROAM.MINOR_HALF,
+  };
+}
+
+// A block is the square between two street lines; some blocks hold a lake.
+function isLakeBlock(bi, bj) {
+  return rhash(bi * 13.1, bj * 5.7) < 0.05;
+}
+
+// Hill field: smooth domes scattered on a coarse lattice. The plain itself
+// stays horizontal — hills are deliberate, climbable features.
+function hillField(x, z) {
+  const H = 7000;
+  const ci = Math.floor(x / H), cj = Math.floor(z / H);
+  let h = 0;
+  for (let di = -1; di <= 1; di++) {
+    for (let dj = -1; dj <= 1; dj++) {
+      const si = ci + di, sj = cj + dj;
+      if (rhash(si * 3.7, sj * 5.1) >= 0.35) continue;
+      const hx = (si + 0.2 + rhash(si, sj + 7) * 0.6) * H;
+      const hz = (sj + 0.2 + rhash(si + 13, sj) * 0.6) * H;
+      const rad = 2300 + rhash(si + 3, sj + 9) * 2500;
+      const amp = 700 + rhash(si + 5, sj + 2) * 1800;
+      const dx = x - hx, dz = z - hz;
+      const d2 = (dx * dx + dz * dz) / (rad * rad);
+      if (d2 >= 1) continue;
+      const t = 1 - d2;
+      h += amp * t * t;
+    }
+  }
+  return h;
+}
+
+// Height field: a horizontal plain (y = 0) with hill clusters and bowl
+// lakes; every street corridor stays dead level so the tarmac never ramps.
 function roamY(x, z) {
-  const G = ROAM.ROAD_GAP;
-  const dx = Math.abs(x - Math.round(x / G) * G);
-  const dz = Math.abs(z - Math.round(z / G) * G);
-  const d = Math.min(dx, dz);
-  const m = Math.min(1, Math.max(0, (d - 3000) / 6000));
-  const s = m * m * (3 - 2 * m); // smoothstep: road -> hills over ~60m
-  if (s <= 0) return 0;
-  const hills =
-    Math.sin(x * 0.000105) * 1400 +
-    Math.cos(z * 0.000126) * 1600 +
-    Math.sin((x + z) * 0.000063) * 1100 +
-    Math.sin(x * 0.00031 + z * 0.00027) * 380;
-  return hills * s;
+  const S = ROAM.MINOR_GAP;
+  const ri = roadInfo(x, z);
+  const dRoad = Math.min(ri.dx, ri.dz);
+  const fade = dRoad < 700 ? 0 : Math.min(1, (dRoad - 700) / 1400);
+  const f = fade * fade * (3 - 2 * fade);
+  if (f <= 0) return 0;
+  let h = hillField(x, z) * f;
+  const bi = Math.floor(x / S), bj = Math.floor(z / S);
+  if (isLakeBlock(bi, bj)) {
+    const dl = Math.hypot(x - (bi + 0.5) * S, z - (bj + 0.5) * S);
+    if (dl < 3400) {
+      const t = 1 - (dl / 3400) * (dl / 3400);
+      const keep = dl < 1800 ? 0 : Math.min(1, (dl - 1800) / 1500);
+      h = h * (keep * keep * (3 - 2 * keep)) - 450 * t * t;
+    }
+  }
+  return h;
+}
+
+// Dirt trail through a block: 35% of blocks get one, running along z or x
+// between the streets. Trails count as drivable road (packed dirt).
+function onRoamTrail(x, z) {
+  const S = ROAM.MINOR_GAP;
+  const bi = Math.floor(x / S), bj = Math.floor(z / S);
+  if (isLakeBlock(bi, bj)) return false;
+  if (rhash(bi * 7.7, bj * 3.9) >= 0.35) return false;
+  const alongZ = rhash(bi + 2.2, bj + 5.5) < 0.5;
+  const cx = (bi + 0.5) * S, cz = (bj + 0.5) * S;
+  if (alongZ) {
+    return Math.abs(x - cx) < 46 && z > bj * S + 150 && z < (bj + 1) * S - 150;
+  }
+  return Math.abs(z - cz) < 46 && x > bi * S + 150 && x < (bi + 1) * S - 150;
 }
 
 function roamOnRoad() {
-  const G = ROAM.ROAD_GAP;
-  const dx = Math.abs(roam.x - Math.round(roam.x / G) * G);
-  const dz = Math.abs(roam.z - Math.round(roam.z / G) * G);
-  return Math.min(dx, dz) < ROAM.ROAD_HALF;
+  const ri = roadInfo(roam.x, roam.z);
+  return ri.dx < ri.hx || ri.dz < ri.hz || onRoamTrail(roam.x, roam.z);
 }
 
 function rhash(a, b) {
@@ -5482,6 +5592,7 @@ function updateRoam(dt) {
   if (!onRoad && speed > 400) shake = Math.max(shake, 2.0 + Math.random() * 1.4);
   else shake = Math.max(0, shake - dt * 20);
 
+  updateRoamTraffic(dt);
   ensureRoamStream(false);
 }
 
@@ -5489,12 +5600,69 @@ function initRoam() {
   roam.x = 0; roam.z = 0; roam.heading = 0;
   roam.yawRate = 0; roam.lastH = 0;
   roam.keyX = null; roam.keyZ = null; roam.edgeT = 0;
+  roamCars.length = 0;
   if (!roam.slots.length) {
     for (let i = 0; i < ROAM.GRID * ROAM.GRID; i++) {
       roam.slots.push({ cx: null, cz: null, mesh: makeBuf([]), sprites: [] });
     }
   }
   ensureRoamStream(true);
+}
+
+// ---------- open-world traffic ----------
+// Straight-through AI cars keep to the right on every street of the grid,
+// spawning around the player and despawning at the streaming horizon.
+const roamCars = [];
+const ROAM_TRAFFIC_TARGET = 16;
+
+function spawnRoamCar() {
+  const S = ROAM.MINOR_GAP;
+  const axis = Math.random() < 0.5 ? 0 : 1;         // 0: road runs along z
+  const base = axis === 0 ? Math.round(roam.x / S) : Math.round(roam.z / S);
+  const li = base + (Math.floor(Math.random() * 5) - 2);
+  const line = li * S;
+  const major = ((((li % 2) + 2) % 2) === 0);
+  const lanes = major ? [68, 202] : [45];
+  const lane = lanes[Math.floor(Math.random() * lanes.length)];
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  const along = axis === 0 ? roam.z : roam.x;
+  // spawn on BOTH sides of the player so some cars approach and pass
+  const start = along + (Math.random() < 0.5 ? 1 : -1) * (10000 + Math.random() * 11000);
+  roamCars.push({
+    axis, dir, line, lane,
+    x: axis === 0 ? line - dir * lane : start,
+    z: axis === 0 ? start : line + dir * lane,
+    spd: 3100 + Math.random() * 2100,
+    heading: axis === 0 ? (dir > 0 ? 0 : Math.PI)
+                        : (dir > 0 ? Math.PI / 2 : -Math.PI / 2),
+    body: CARS[Math.floor(Math.random() * CARS.length)].id,
+    color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
+  });
+}
+
+function updateRoamTraffic(dt) {
+  for (let i = roamCars.length - 1; i >= 0; i--) {
+    const c = roamCars[i];
+    if (c.axis === 0) c.z += c.dir * c.spd * dt;
+    else c.x += c.dir * c.spd * dt;
+    if (Math.abs(c.x - roam.x) > 33000 || Math.abs(c.z - roam.z) > 33000) {
+      roamCars.splice(i, 1);
+      continue;
+    }
+    // soft bump: shove the player aside and scrub speed, no crash state
+    const ddx = c.x - roam.x, ddz = c.z - roam.z;
+    const d2 = ddx * ddx + ddz * ddz;
+    if (d2 < 215 * 215 && d2 > 1) {
+      const d = Math.sqrt(d2);
+      roam.x -= (ddx / d) * (215 - d);
+      roam.z -= (ddz / d) * (215 - d);
+      speed *= 0.45;
+      shake = Math.max(shake, 4.5);
+    }
+  }
+  for (let n = 0; n < 2 && roamCars.length < ROAM_TRAFFIC_TARGET; n++) {
+    spawnRoamCar();
+  }
 }
 
 // ---------- streaming ----------
@@ -5519,13 +5687,13 @@ function ensureRoamStream(force) {
   }
 }
 
-// One avenue strip (flat, y = yBase) with asphalt, edge lines, rumble and
-// a dashed centre line.
-function addAvenue(out, fixed, a, b, horizontal, yBase) {
-  const HW = ROAM.ROAD_HALF;
+// One street strip (flat, y = yBase): asphalt, kerbs, sidewalks, lane
+// markings and — on the wide avenues — street lights.
+function addAvenue(out, fixed, a, b, horizontal, yBase, HW, major) {
   const roadC = hex3(PAL.road.light);
   const lineC = hex3(PAL.lane);
   const rumbleC = hex3(PAL.rumble.light);
+  const walkC = hex3("#9aa0a8");
   const y = yBase;
   const seg = (u0, u1, o0, o1, col, dy) => {
     if (u1 - u0 <= 0) return;
@@ -5541,29 +5709,81 @@ function addAvenue(out, fixed, a, b, horizontal, yBase) {
   seg(a, b, -HW, HW, roadC, 0);              // asphalt
   seg(a, b, HW, HW + 22, rumbleC, -0.5);     // rumble strips
   seg(a, b, -HW - 22, -HW, rumbleC, -0.5);
-  seg(a, b, HW - 30, HW - 16, lineC, 0.5);   // edge lines
-  seg(a, b, -HW + 16, -HW + 30, lineC, 0.5);
+  if (major) {                               // concrete sidewalks
+    seg(a, b, HW + 22, HW + 96, walkC, 2.6);
+    seg(a, b, -HW - 96, -HW - 22, walkC, 2.6);
+  }
+  const edge = major ? HW - 30 : HW - 24;
+  seg(a, b, edge, edge + 14, lineC, 0.5);    // edge lines
+  seg(a, b, -edge - 14, -edge, lineC, 0.5);
+  if (major) {                               // lane dividers → four lanes
+    for (const o of [-135, 135]) {
+      const s0 = Math.floor((a - 350) / 700) * 700 + 350;
+      for (let u = s0; u < b; u += 700) {
+        seg(Math.max(u, a), Math.min(u + 320, b), o - 9, o + 9, lineC, 0.55);
+      }
+    }
+  }
   const D = 700;                             // dashed centre line
   const s0 = Math.floor(a / D) * D;
   for (let u = s0; u < b; u += D) {
     seg(Math.max(u, a), Math.min(u + D * 0.5, b), -9, 9, lineC, 0.6);
   }
+  if (major) {                               // street lights
+    const lampC = hex3("#3a3f46");
+    const headC = [1.05, 0.98, 0.82];        // warm, faintly self-lit
+    for (let u = Math.ceil(a / 8000) * 8000; u < b; u += 8000) {
+      if (Math.abs(((u % 24000) + 24000) % 24000) < 900) continue; // intersections
+      const side = ((((u / 8000) % 2) + 2) % 2) === 0 ? 1 : -1;
+      const off = side * (HW + 62);
+      const lx = horizontal ? u : fixed + off;
+      const lz = horizontal ? fixed + off : u;
+      const put = (w, h, d, px, py, pz, col) => {
+        const m = [];
+        boxMesh(m, w, h, d, col, col);
+        xlate(m, px, py, pz);
+        out.push(...m);
+      };
+      put(16, 370, 16, lx, y + 187, lz, lampC);                                  // post
+      put(horizontal ? 70 : 14, 12, horizontal ? 14 : 70,                          // arm
+         horizontal ? lx : lx - side * 35, y + 358,
+         horizontal ? lz - side * 35 : lz, lampC);
+      put(horizontal ? 64 : 34, 16, horizontal ? 34 : 64,                          // head
+         horizontal ? lx : lx - side * 72, y + 346,
+         horizontal ? lz - side * 72 : lz, headC);
+    }
+  }
+}
+
+// Zebra crossings on the four approaches of a major × major intersection.
+function addCrosswalks(out, ax, az) {
+  const bar = (x0, x1, z0, z1, y) => {
+    quad(out, [x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0],
+      hex3("#d8dce2"));
+  };
+  for (const sgn of [1, -1]) {
+    // across the north–south avenue (deck y = 5)
+    for (let i = 0; i < 3; i++) {
+      const z0 = az + sgn * (335 + i * 55) - (sgn > 0 ? 0 : 26);
+      bar(ax - 270, ax + 270, z0, z0 + 26, 5.6);
+    }
+    // across the east–west avenue (deck y = 9)
+    for (let i = 0; i < 3; i++) {
+      const x0 = ax + sgn * (335 + i * 55) - (sgn > 0 ? 0 : 26);
+      bar(x0, x0 + 26, az - 270, az + 270, 9.6);
+    }
+  }
 }
 
 const BLDG_WALLS = ["#b9bec7", "#a4a9b2", "#c9bfa9", "#9aa0ab", "#b3a593", "#8f95a0"];
+const BLDG_ROOFS = ["#5d626b", "#6b5148", "#4d5560", "#7a6a58"];
+const AWNINGS = ["#c0392b", "#2980b9", "#27ae60", "#d35400", "#8e44ad"];
 
-function addBuilding(out, x, z, w, d, h, seed) {
-  const y = roamY(x, z) - 90; // sunk into the slope so it never floats
-  const wallC = hex3(BLDG_WALLS[Math.floor(seed * 997) % BLDG_WALLS.length]);
-  const roofC = hex3("#5d626b");
-  const box = [];
-  boxMesh(box, w, h, d, wallC, roofC);
-  xlate(box, x, y, z);
-  out.push(...box);
-  // window grid — ~35% lit (warm HDR, so they glow at night)
-  const rows = Math.max(1, Math.floor(h / 340));
-  const colsZ = Math.max(1, Math.floor(w / 300));
-  const colsX = Math.max(1, Math.floor(d / 300));
+// Window grid on all four faces of a box building.
+function addWindows(out, x, y, z, w, d, h, seed, rowDiv, colDiv) {
+  const rows = Math.max(1, Math.floor(h / rowDiv));
+  const colsZ = Math.max(1, Math.floor(w / colDiv));
+  const colsX = Math.max(1, Math.floor(d / colDiv));
   const winW = Math.min(170, (w / colsZ) * 0.55);
   const winH = Math.min(190, (h / rows) * 0.5);
   const dark = [0.11, 0.14, 0.19], lit = [1.03, 0.9, 0.6];
@@ -5590,18 +5810,112 @@ function addBuilding(out, x, z, w, d, h, seed) {
   }
 }
 
+// District buildings: five archetypes so the world reads as varied —
+// houses and shops on the side streets, apartments, towers, shops and
+// warehouses along the wide avenues.
+function addBuilding(out, x, z, seed, major) {
+  const r = (k) => rhash(seed * 97.3 + k * 13.7, seed * 31.1 + k * 7.7);
+  let arch;
+  if (major) {
+    const t = r(1);
+    arch = t < 0.30 ? 1 : t < 0.55 ? 4 : t < 0.80 ? 2 : 3;
+  } else {
+    const t = r(1);
+    arch = t < 0.55 ? 0 : t < 0.85 ? 2 : 1;
+  }
+  // footprint per archetype, then found at the LOWEST corner so a building
+  // on a hillside is buried on the uphill side instead of floating
+  let w, d, h;
+  if (arch === 0)      { w = 950 + r(2) * 550;  d = 850 + r(3) * 450;  h = 420 + r(4) * 240; }
+  else if (arch === 1) { w = 1050 + r(2) * 700; d = 950 + r(3) * 600;  h = 1300 + r(4) * 1900; }
+  else if (arch === 2) { w = 1450 + r(2) * 900; d = 950 + r(3) * 550;  h = 560 + r(4) * 340; }
+  else if (arch === 3) { w = 1900 + r(2) * 1300; d = 1450 + r(3) * 900; h = 680 + r(4) * 460; }
+  else                 { w = 900 + r(2) * 500;  d = 900 + r(3) * 500;  h = 3200 + r(4) * 2600; }
+  const y = Math.min(
+    roamY(x - w / 2, z - d / 2), roamY(x + w / 2, z - d / 2),
+    roamY(x - w / 2, z + d / 2), roamY(x + w / 2, z + d / 2)) - 60;
+  const wallC = hex3(BLDG_WALLS[Math.floor(seed * 997) % BLDG_WALLS.length]);
+  const roofC = hex3(BLDG_ROOFS[Math.floor(seed * 541) % BLDG_ROOFS.length]);
+  const putBox = (bw, bh, bd, px, py, pz, col, top) => {
+    const m = [];
+    boxMesh(m, bw, bh, bd, col, top || col);
+    xlate(m, px, py, pz);
+    out.push(...m);
+  };
+  if (arch === 0) {
+    // detached house with a hip roof
+    putBox(w, h, d, x, y, z, wallC);
+    const roof = [];
+    taperBox(roof, Math.max(w, d) + 70, Math.min(w, d) * 0.35, 250,
+      Math.max(w, d) + 70, roofC, roofC);
+    xlate(roof, x, y + h, z);
+    out.push(...roof);
+    addWindows(out, x, y, z, w, d, h * 0.8, seed, 340, 420);
+    // door
+    const door = [];
+    boxMesh(door, 120, 230, 10, hex3("#4a3826"), hex3("#4a3826"));
+    xlate(door, x, y, z + d / 2 + 4);
+    out.push(...door);
+  } else if (arch === 1) {
+    // apartment block with a roof lip
+    putBox(w, h, d, x, y, z, wallC);
+    putBox(w + 60, 60, d + 60, x, y + h + 20, z, roofC);
+    addWindows(out, x, y, z, w, d, h, seed, 420, 340);
+  } else if (arch === 2) {
+    // street shop: storefront glass band, awning, parapet
+    putBox(w, h, d, x, y, z, wallC);
+    const glassC = [0.13, 0.17, 0.25];
+    putBox(w + 8, 210, d + 8, x, y + 175, z, glassC);
+    const awn = hex3(AWNINGS[Math.floor(r(5) * AWNINGS.length) % AWNINGS.length]);
+    putBox(w + 90, 26, d + 90, x, y + 320, z, awn);
+    putBox(w + 50, 70, d + 50, x, y + h + 25, z, roofC);
+    addWindows(out, x, y + 380, z, w, d, Math.max(120, h - 430), seed, 340, 480);
+  } else if (arch === 3) {
+    // warehouse: wide, low, ribbed roller doors
+    putBox(w, h, d, x, y, z, wallC);
+    putBox(w + 40, 50, d + 40, x, y + h + 15, z, roofC);
+    const doorC = hex3("#7d858f");
+    for (let i = 0; i < 5; i++) {
+      putBox(w * 0.42, 22, 8, x, y + 90 + i * 95, z + d / 2 + 4, doorC);
+      putBox(w * 0.42, 22, 8, x, y + 90 + i * 95, z - d / 2 - 4, doorC);
+    }
+    addWindows(out, x, y + h - 260, z, w, d, 170, seed, 340, 700);
+  } else {
+    // glass tower with a stair housing on the roof
+    putBox(w, h, d, x, y, z, wallC);
+    const bands = Math.floor(h / 420);
+    const glassC = [0.14, 0.19, 0.28];
+    for (let b = 0; b < bands; b++) {
+      putBox(w + 8, 150, d + 8, x, y + 260 + b * 420, z, glassC);
+    }
+    putBox(w * 0.45, 200, d * 0.45, x, y + h + 100, z, roofC);
+  }
+}
+
 function buildRoamChunk(cx, cz) {
   const verts = [];
   const sprites = [];
   const CH = ROAM.CHUNK, N = 8, cell = CH / N;
   const x0 = (cx - 0.5) * CH, z0 = (cz - 0.5) * CH;
+  const S = ROAM.MINOR_GAP, G = ROAM.ROAD_GAP;
   const grass = hex3(PAL.grass.light), grassD = hex3(PAL.grass.dark);
-  // terrain cells
+  const dirt = hex3("#8a7355"), sand = hex3("#c9b487"), mud = hex3("#6b5b43");
+  // terrain cells: grass with dirt patches; sand/mud around the lakes
   for (let i = 0; i < N; i++) {
     for (let j = 0; j < N; j++) {
       const xa = x0 + i * cell, za = z0 + j * cell;
       const xb = xa + cell, zb = za + cell;
-      const col = rhash(i + cx * 8, j + cz * 8) < 0.62 ? grass : grassD;
+      const ccx = xa + cell / 2, ccz = za + cell / 2;
+      const bi = Math.floor(ccx / S), bj = Math.floor(ccz / S);
+      let col;
+      if (isLakeBlock(bi, bj)) {
+        const hC = roamY(ccx, ccz);
+        col = hC < -90 ? mud : (hC < 130 ? sand : grass);
+      } else if (rhash(i + cx * 8, j + cz * 8) < 0.07) {
+        col = dirt;
+      } else {
+        col = rhash(i + cx * 8, j + cz * 8) < 0.62 ? grass : grassD;
+      }
       // winding matters: quad() derives the normal from the vertex order,
       // and terrain must face UP or it renders lit-from-below (near black)
       quad(verts,
@@ -5609,55 +5923,124 @@ function buildRoamChunk(cx, cz) {
         [xb, roamY(xb, zb), zb], [xb, roamY(xb, za), za], col);
     }
   }
-  // avenues crossing this chunk. The tarmac sits several units above the
-  // terrain plane: at long view distances the depth buffer can't resolve a
-  // 0.02 gap and the ground would swallow the road.
-  const G = ROAM.ROAD_GAP, HW = ROAM.ROAD_HALF;
-  const kMin = Math.floor((x0 - HW) / G), kMax = Math.ceil((x0 + CH + HW) / G);
+  // block lakes: a flat water plane sunk into the bowl
+  const b0i = Math.floor(x0 / S), b1i = Math.floor((x0 + CH) / S);
+  const b0j = Math.floor(z0 / S), b1j = Math.floor((z0 + CH) / S);
+  for (let bi = b0i; bi <= b1i; bi++) {
+    for (let bj = b0j; bj <= b1j; bj++) {
+      if (!isLakeBlock(bi, bj)) continue;
+      const lx = (bi + 0.5) * S, lz = (bj + 0.5) * S;
+      if (lx < x0 - 3100 || lx > x0 + CH + 3100) continue;
+      if (lz < z0 - 3100 || lz > z0 + CH + 3100) continue;
+      const waterC = hex3("#3378b8");
+      quad(verts,
+        [lx - 3000, -90, lz - 3000], [lx - 3000, -90, lz + 3000],
+        [lx + 3000, -90, lz + 3000], [lx + 3000, -90, lz - 3000], waterC);
+    }
+  }
+  // dirt trails through the blocks (subdivided so they follow the hills)
+  const dirtC = hex3("#93795a");
+  for (let bi = b0i; bi <= b1i; bi++) {
+    for (let bj = b0j; bj <= b1j; bj++) {
+      if (isLakeBlock(bi, bj)) continue;
+      if (rhash(bi * 7.7, bj * 3.9) >= 0.35) continue;
+      const alongZ = rhash(bi + 2.2, bj + 5.5) < 0.5;
+      const c = (alongZ ? (bi + 0.5) : (bj + 0.5)) * S;
+      const t0 = (alongZ ? bj : bi) * S + 150;
+      const t1 = t0 + S - 300;
+      if (alongZ) {
+        if (c < x0 - 60 || c > x0 + CH + 60) continue;
+      } else if (c < z0 - 60 || c > z0 + CH + 60) continue;
+      const segs = 8, step = (t1 - t0) / segs;
+      for (let sgi = 0; sgi < segs; sgi++) {
+        const u0 = t0 + sgi * step, u1 = u0 + step;
+        if (alongZ) {
+          if (u1 < z0 || u0 > z0 + CH) continue;
+          const y0t = roamY(c, u0) + 1.1, y1t = roamY(c, u1) + 1.1;
+          quad(verts,
+            [c - 44, y0t, u0], [c - 44, y1t, u1],
+            [c + 44, y1t, u1], [c + 44, y0t, u0], dirtC);
+        } else {
+          if (u1 < x0 || u0 > x0 + CH) continue;
+          const y0t = roamY(u0, c) + 1.1, y1t = roamY(u1, c) + 1.1;
+          quad(verts,
+            [u0, y0t, c - 44], [u1, y1t, c - 44],
+            [u1, y1t, c + 44], [u0, y0t, c + 44], dirtC);
+        }
+      }
+    }
+  }
+  // street grid: wide four-lane avenues on the even lattice lines, two-lane
+  // side streets on the odd ones. The tarmac sits above the terrain plane
+  // so the depth buffer never swallows it at long view distances.
+  const kMin = Math.floor((x0 - ROAM.ROAD_HALF) / S), kMax = Math.ceil((x0 + CH + ROAM.ROAD_HALF) / S);
   for (let k = kMin; k <= kMax; k++) {
-    const ax = k * G;
-    if (ax < x0 - HW || ax > x0 + CH + HW) continue;
-    addAvenue(verts, ax, z0 - cell, z0 + CH + cell, false, 5.0);
+    const ax = k * S;
+    const major = ((((k % 2) + 2) % 2) === 0);
+    if (ax < x0 - 400 || ax > x0 + CH + 400) continue;
+    addAvenue(verts, ax, z0 - cell, z0 + CH + cell, false,
+      major ? 5.0 : 7.0, major ? ROAM.ROAD_HALF : ROAM.MINOR_HALF, major);
   }
-  const lMin = Math.floor((z0 - HW) / G), lMax = Math.ceil((z0 + CH + HW) / G);
+  const lMin = Math.floor((z0 - ROAM.ROAD_HALF) / S), lMax = Math.ceil((z0 + CH + ROAM.ROAD_HALF) / S);
   for (let l = lMin; l <= lMax; l++) {
-    const az = l * G;
-    if (az < z0 - HW || az > z0 + CH + HW) continue;
-    addAvenue(verts, az, x0 - cell, x0 + CH + cell, true, 9.0); // +y: no z-fight
+    const az = l * S;
+    const major = ((((l % 2) + 2) % 2) === 0);
+    if (az < z0 - 400 || az > z0 + CH + 400) continue;
+    addAvenue(verts, az, x0 - cell, x0 + CH + cell, true,
+      major ? 9.0 : 11.0, major ? ROAM.ROAD_HALF : ROAM.MINOR_HALF, major); // +y: no z-fight
   }
-  // buildings hugging an avenue that runs through this chunk
-  const axC = Math.round((x0 + CH * 0.5) / G) * G;
-  const azC = Math.round((z0 + CH * 0.5) / G) * G;
-  const hasX = axC >= x0 && axC <= x0 + CH;
-  const hasZ = azC >= z0 && azC <= z0 + CH;
-  const nB = 1 + (rhash(cx + 3.7, cz + 9.1) < 0.55 ? 1 : 0);
-  for (let bi = 0; bi < nB; bi++) {
-    const seed = rhash(cx * 5.1 + bi * 17.3, cz * 7.7 + bi);
-    if (hasX && (bi === 0 || seed < 0.6)) {
-      const side = rhash(cx + bi, cz + bi * 3 + 1) < 0.5 ? -1 : 1;
-      const off = HW + 650 + rhash(cx + bi * 5, cz + 17) * 1500;
-      const bz = z0 + rhash(cx + 21, cz + bi * 13 + 4) * CH;
-      const w = 700 + rhash(cx + 31, cz + bi) * 900;
-      const d = 700 + rhash(cx + bi, cz + 41) * 900;
-      const h = 520 + seed * 1700;
-      addBuilding(verts, axC + side * off, bz, w, d, h, seed);
-    } else if (hasZ) {
-      const side = rhash(cx + bi * 2, cz + bi + 7) < 0.5 ? -1 : 1;
-      const off = HW + 650 + rhash(cx + 13, cz + bi * 9) * 1500;
-      const bx = x0 + rhash(cx + bi * 3, cz + 55) * CH;
-      const w = 700 + rhash(cx + 61, cz + bi) * 900;
-      const d = 700 + rhash(cx + bi, cz + 71) * 900;
-      const h = 520 + seed * 1700;
-      addBuilding(verts, bx, azC + side * off, w, d, h, seed + 0.37);
+  // zebra crossings at the major × major intersections
+  const iMin = Math.ceil((x0 - 400) / G), iMax = Math.floor((x0 + CH + 400) / G);
+  const jMin = Math.ceil((z0 - 400) / G), jMax = Math.floor((z0 + CH + 400) / G);
+  for (let i = iMin; i <= iMax; i++) {
+    for (let j = jMin; j <= jMax; j++) {
+      addCrosswalks(verts, i * G, j * G);
+    }
+  }
+  // buildings on every street line that can reach into this chunk;
+  // placements are filtered to fall strictly inside so neighbouring
+  // chunks never duplicate or collide
+  const pad = 3400;
+  const li0 = Math.floor((x0 - pad) / S), li1 = Math.ceil((x0 + CH + pad) / S);
+  const lj0 = Math.floor((z0 - pad) / S), lj1 = Math.ceil((z0 + CH + pad) / S);
+  for (let li = li0; li <= li1; li++) {
+    const line = li * S, major = ((((li % 2) + 2) % 2) === 0);
+    const hw = major ? ROAM.ROAD_HALF : ROAM.MINOR_HALF;
+    const nB = major ? 2 : 1;
+    for (let bi2 = 0; bi2 < nB; bi2++) {
+      const seed = rhash(li * 3.3 + bi2 * 17.9 + 11, cz * 7.1 + cx * 3.7 + bi2);
+      const u = z0 + rhash(li * 9.1 + bi2, cx * 5.3 + cz * 2.9 + bi2) * CH;
+      const side = rhash(li + bi2 * 5, cz * 3.1 + cx) < 0.5 ? -1 : 1;
+      const off = hw + (major ? 1700 : 1300) + rhash(li * 2.7, cz + bi2 * 13) * (major ? 1300 : 700);
+      const bx = line + side * off, bz = u;
+      if (bx < x0 || bx >= x0 + CH || bz < z0 || bz >= z0 + CH) continue;
+      const bbi = Math.floor(bx / S), bbj = Math.floor(bz / S);
+      if (isLakeBlock(bbi, bbj)) continue;
+      addBuilding(verts, bx, bz, seed, major);
+    }
+  }
+  for (let lj = lj0; lj <= lj1; lj++) {
+    const line = lj * S, major = ((((lj % 2) + 2) % 2) === 0);
+    const hw = major ? ROAM.ROAD_HALF : ROAM.MINOR_HALF;
+    const nB = major ? 2 : 1;
+    for (let bi2 = 0; bi2 < nB; bi2++) {
+      const seed = rhash(lj * 4.7 + bi2 * 11.3 + 41, cx * 6.1 + cz * 8.3 + bi2);
+      const u = x0 + rhash(lj * 7.9 + bi2, cz * 4.3 + cx * 9.7 + bi2) * CH;
+      const side = rhash(lj + bi2 * 3, cx * 2.3 + cz) < 0.5 ? -1 : 1;
+      const off = hw + (major ? 1700 : 1300) + rhash(lj * 6.1, cx + bi2 * 7) * (major ? 1300 : 700);
+      const bx = u, bz = line + side * off;
+      if (bx < x0 || bx >= x0 + CH || bz < z0 || bz >= z0 + CH) continue;
+      const bbi = Math.floor(bx / S), bbj = Math.floor(bz / S);
+      if (isLakeBlock(bbi, bbj)) continue;
+      addBuilding(verts, bx, bz, seed + 0.37, major);
     }
   }
   // trees / bushes / boulders away from the roads
-  for (let i = 0; i < 11; i++) {
+  for (let i = 0; i < 15; i++) {
     const rx = x0 + rhash(cx * 13.3 + i, cz * 7.9 + i * 2.1) * CH;
     const rz = z0 + rhash(cx * 3.1 + i * 5.7, cz * 17.7 + i) * CH;
-    const dx = Math.abs(rx - Math.round(rx / G) * G);
-    const dz = Math.abs(rz - Math.round(rz / G) * G);
-    if (Math.min(dx, dz) < HW + 480) continue; // keep the roadside clear
+    const ri = roadInfo(rx, rz);
+    if (ri.dx < ri.hx + 440 || ri.dz < ri.hz + 440) continue; // keep the roadside clear
     const rr = rhash(rx * 0.01, rz * 0.01);
     const kind = rr < 0.6 ? "tree" : rr < 0.82 ? "bush" : "boulder";
     sprites.push({
@@ -5718,6 +6101,13 @@ function drawRoamShadows() {
     bindAndDraw(shadowMesh);
     gl.uniform1f(locMain.uShadow, 0);
   }
+  // open-world traffic
+  for (const c of roamCars) {
+    const dx = c.x - cpx, dz = c.z - cpz;
+    if (dx * dx + dz * dz > 24000 * 24000) continue;
+    drawShadow(c.x, roamY(c.x, c.z) + 2, c.z,
+      5.6 * SC.car, 11.4 * SC.car, 0.42);
+  }
   gl.depthMask(true);
   gl.disable(gl.BLEND);
   gl.enable(gl.DEPTH_TEST);
@@ -5752,6 +6142,27 @@ function drawRoamSprites() {
       gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
       bindAndDraw(mesh);
     }
+  }
+}
+
+// Open-world traffic: AI cars keep to the right on every street of the
+// grid, tinted from the shared car-mesh cache.
+function drawRoamTraffic() {
+  if (!roamCars.length) return;
+  const cpx = cam.pos[0], cpz = cam.pos[2];
+  setCommon(0, 0.55, 0.30);
+  setDetail(0.16);
+  for (const c of roamCars) {
+    const dx = c.x - cpx, dz = c.z - cpz;
+    if (dx * dx + dz * dz > 30000 * 30000) continue;
+    const mesh = tintCarMesh(c.body, c.color);
+    const model = M4.mul(
+      M4.translate(c.x, roamY(c.x, c.z) + 1, c.z),
+      M4.mul(M4.rotY(c.heading),
+        M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car))));
+    gl.uniformMatrix4fv(locMain.uModel, false, model);
+    gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
+    bindAndDraw(mesh);
   }
 }
 

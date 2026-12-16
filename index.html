@@ -1165,6 +1165,7 @@ uniform float uAlpha;     // output alpha (1 = opaque, shadows blend)
 uniform float uFogMix;    // 0 = no fog (ground shadows), 1 = normal
 uniform float uShadow;    // 1 = ground-shadow pass (radial alpha from vCol.r)
 uniform sampler2D uNoise; // tileable procedural detail texture
+uniform sampler2D uEnvTex; // equirect environment map for paint reflections
 uniform float uDetail;    // 0..1 strength of world-space surface grain
 uniform float uLocalD;    // 0..1 car-space paint grain (glued to the body)
 uniform float uBoost;     // per-range vertex-colour multiplier (lamp states)
@@ -1191,6 +1192,18 @@ void main() {
 
   vec3 base = vCol * uBoost;
   float camDist = length(uCamPos - vWorld);
+
+  // True view-dependent reflection: sample the theme's equirect environment
+  // map along the mirror vector, so the sky and sun actually slide across
+  // the bodywork as the camera moves — the clearcoat look of real car paint.
+  vec3 R = reflect(-V, N);
+  vec2 euv = vec2(atan(R.z, R.x) * 0.15915494 + 0.5,
+                  acos(clamp(R.y, -1.0, 1.0)) * 0.31830989);
+  vec3 envS = texture(uEnvTex, euv).rgb;
+  envS *= envS;   // contrast: dim surroundings reflect faintly, sky and sun pop
+  float luma = dot(base, vec3(0.299, 0.587, 0.114));
+  // bright paint mirrors, dark trim and the interior stay mostly matte
+  float matGate = 0.15 + 0.85 * smoothstep(0.10, 0.30, luma);
 
   // World-space procedural surface detail: a tileable noise texture sampled
   // triplanar so every face gets grain, with a low-frequency channel that
@@ -1234,7 +1247,11 @@ void main() {
   }
 
   vec3 col = base * (amb + diffuse);
-  col += envc * uEnv * (0.35 + 0.65 * fres);
+  // fresnel-dominant: panels facing the camera keep their colour, hoods,
+  // roofs and edges (grazing angles) catch the sky — clearcoat behaviour
+  col += envS * uEnv * matGate * (0.16 + 0.84 * fres);
+  // sharp sun glint that races across curved panels as you orbit
+  col += uSunCol * pow(max(dot(R, uSunDir), 0.0), 260.0) * uEnv * matGate * 2.4;
 
   // specular highlight
   vec3 H = normalize(uSunDir + V);
@@ -1569,7 +1586,7 @@ function initGL(canvas) {
   progPost = linkNoAttr(POST_VS, POST_FS);
   progBloom = linkNoAttr(BLOOM_VS, BLOOM_FS);
 
-  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow","uNoise","uDetail","uLocalD","uBoost","uRoadA","uRoadB","uWet"])
+  for (const n of ["uProj","uView","uModel","uNrmMat","uCamPos","uSunDir","uSunCol","uAmbTop","uAmbBot","uFogCol","uFogDensity","uEmissive","uSpecular","uSkyTop","uSkyBot","uEnv","uHeadPos","uHeadDir","uHeadI","uHero","uAlpha","uFogMix","uShadow","uNoise","uEnvTex","uDetail","uLocalD","uBoost","uRoadA","uRoadB","uWet"])
     locMain[n] = gl.getUniformLocation(progMain, n);
   for (const n of ["uSkyTop","uSkyBot","uHorizon","uSunDir","uSunCol","uSunSize","uSunGlow","uStars","uRes","uTime","uMoon","uCamFwd","uCamRight","uCamUp","uTanHalf","uAspect","uClouds","uCloudCol","uCloudShade"])
     locSky[n] = gl.getUniformLocation(progSky, n);
@@ -1847,6 +1864,99 @@ function updateLighting() {
     LIGHT.sunDir = norm([-0.26, 0.34, 0.90]);
     LIGHT.clouds = 0.72; LIGHT.cloudCol = [0.97, 0.98, 1.0]; LIGHT.cloudShade = [0.74, 0.80, 0.88];
   }
+  buildEnvTex();
+}
+
+// ---------- procedural environment map ----------
+// A tiny equirect sky rendered per theme (zenith → horizon → ground, cloud
+// banks, stars, the sun or moon at its true direction). The paint shader
+// reflects along it, so bodywork mirrors the horizon and the sun slides
+// across curved panels as the camera orbits — the clearcoat look.
+let envTex = null;
+function buildEnvTex() {
+  if (typeof gl === "undefined" || !gl) return;
+  const W = 512, H = 256;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const g = cv.getContext("2d");
+  const px = (c) => `rgb(${Math.round(Math.min(1, Math.max(0, c[0])) * 255)},${Math.round(Math.min(1, Math.max(0, c[1])) * 255)},${Math.round(Math.min(1, Math.max(0, c[2])) * 255)})`;
+  // sky: zenith → horizon
+  const sky = g.createLinearGradient(0, 0, 0, H * 0.52);
+  sky.addColorStop(0, px(LIGHT.skyTop));
+  sky.addColorStop(0.75, px(LIGHT.skyBot));
+  sky.addColorStop(1, px(LIGHT.horizon));
+  g.fillStyle = sky;
+  g.fillRect(0, 0, W, Math.ceil(H * 0.52));
+  // ground below the horizon: grass falling away to dark
+  const gc = hex3((PAL.grass && PAL.grass.dark) || "#3d5a34");
+  const grd = g.createLinearGradient(0, H * 0.52, 0, H);
+  grd.addColorStop(0, px(LIGHT.horizon));
+  grd.addColorStop(0.12, px(gc));
+  grd.addColorStop(1, px(gc.map((v) => v * 0.35)));
+  g.fillStyle = grd;
+  g.fillRect(0, Math.ceil(H * 0.52), W, H);
+  // horizon haze
+  g.fillStyle = "rgba(255,255,255,0.10)";
+  g.fillRect(0, Math.round(H * 0.50), W, 3);
+  // cloud banks, wrapped so the atan seam never shows
+  if (LIGHT.clouds > 0.05) {
+    g.fillStyle = px(LIGHT.cloudCol);
+    g.globalAlpha = 0.26 + 0.34 * LIGHT.clouds;
+    for (let i = 0; i < 14; i++) {
+      const cx = (((i * 97 + 41) % 100) / 100) * W;
+      const cy = H * (0.08 + (((i * 53) % 37) / 100) * 0.34);
+      const rw = 26 + ((i * 31) % 40), rh = 5 + ((i * 17) % 7);
+      for (const ox of [-W, 0, W]) {
+        g.beginPath();
+        g.ellipse(cx + ox, cy, rw, rh, 0, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    g.globalAlpha = 1;
+  }
+  // stars at night
+  if (LIGHT.stars > 0.5) {
+    g.fillStyle = "#dfe8ff";
+    for (let i = 0; i < 160; i++) {
+      const stx = (((i * 131 + 17) % 997) / 997) * W;
+      const sty = (((i * 251 + 7) % 991) / 991) * H * 0.48;
+      g.globalAlpha = 0.35 + ((i * 37) % 60) / 100;
+      g.fillRect(stx, sty, 1.4, 1.4);
+    }
+    g.globalAlpha = 1;
+  }
+  // sun or moon disc at its true direction
+  const sd = LIGHT.sunDir;
+  const sunU = Math.atan2(sd[2], sd[0]) * 0.15915494 + 0.5;
+  const sunV = Math.acos(Math.max(-1, Math.min(1, sd[1]))) * 0.31830989;
+  const sxp = sunU * W, syp = sunV * H;
+  const isMoon = LIGHT.moon > 0.5;
+  const sc = isMoon ? [0.86, 0.9, 1.0] : LIGHT.sunCol;
+  const glowR = isMoon ? 24 : 16 + LIGHT.sunGlow * 48;
+  const coreR = isMoon ? 7 : 3 + LIGHT.sunSize * 110;
+  for (const ox of [-W, 0, W]) {
+    if (LIGHT.sunGlow > 0.05 || isMoon) {
+      const glow = g.createRadialGradient(sxp + ox, syp, 0, sxp + ox, syp, glowR);
+      glow.addColorStop(0, "rgba(255,255,255,0.92)");
+      glow.addColorStop(0.28, `rgba(${Math.round(Math.min(1, sc[0]) * 255)},${Math.round(Math.min(1, sc[1]) * 255)},${Math.round(Math.min(1, sc[2]) * 255)},0.7)`);
+      glow.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = glow;
+      g.beginPath(); g.arc(sxp + ox, syp, glowR, 0, Math.PI * 2); g.fill();
+    }
+    if (LIGHT.sunSize > 0.001 || isMoon) {
+      g.fillStyle = isMoon ? "#e8eeff" : "#ffffff";
+      g.beginPath(); g.arc(sxp + ox, syp, coreR, 0, Math.PI * 2); g.fill();
+    }
+  }
+  if (envTex) gl.deleteTexture(envTex);
+  envTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, envTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 }
 
 // ============================================================
@@ -2230,33 +2340,118 @@ function wheelAt(out, cx, cz, R, w, tyre, rim, hub, calCol) {
 
 // Cross-section of a lofted body: 8 points, chamfered corners.
 function slicePts(s) {
-  // Asymmetric corner radii: a generous top radius gives the rounded
-  // shoulder of stamped steel, a tighter bottom radius keeps the rocker
-  // taut — one symmetric radius reads as a pillow-shaped box.
-  const cT = Math.min(s.c || 0, s.w * 0.9, (s.y1 - s.y0) * 0.45);
-  const cB = Math.min(cT * 0.58, s.w * 0.9, (s.y1 - s.y0) * 0.45);
-  const w = s.w, y0 = s.y0, y1 = s.y1;
+  // Cross-section shaping — this is what separates a curved body from a
+  // box: asymmetric corner radii (rounded shoulder, taut rocker),
+  // tumblehome (the top of the section leans inward like a real
+  // greenhouse), a crowned hood/roof edge, and flanks that bow outward
+  // at mid-height instead of running dead straight.
+  const h = Math.max(0.01, s.y1 - s.y0);
+  const cT = Math.min(s.c || 0, s.w * 0.9, h * 0.45);
+  const cB = Math.min(cT * 0.58, s.w * 0.9, h * 0.45);
+  const wB = s.w;
+  const wT = Math.max(wB * 0.72, wB - (s.tu !== undefined ? s.tu : wB * 0.05));
+  const y0 = s.y0, y1 = s.y1;
+  const xw = Math.max(0.01, wT - cT);
+  const crown = Math.min(s.cr !== undefined ? s.cr : wB * 0.032, h * 0.16);
+  const bulge = wB * 0.015;
   const pts = [];
   const K = 5; // points per corner arc (4 segments) — rounder silhouette
-  const arc = (ax, ay, a0, a1, c) => {
+  const arc = (ax, ay, a0, a1, r) => {
     for (let i = 0; i < K; i++) {
       const a = a0 + (a1 - a0) * (i / (K - 1));
-      pts.push([ax + c * Math.cos(a), ay + c * Math.sin(a)]);
+      pts.push([ax + r * Math.cos(a), ay + r * Math.sin(a)]);
     }
   };
-  const side = (x0, y_0, x1, y_1) => { // flat run with a mid vertex so
-    pts.push([(x0 + x1) / 2, (y_0 + y_1) / 2]); // smooth shading stays flat
-  };
   // CCW from the bottom-right corner, matching the legacy winding
-  arc(w - cB, y0 + cB, -Math.PI / 2, 0, cB);        // bottom-right curve
-  side(w, y0 + cB, w, y1 - cT);                     // right flank
-  arc(w - cT, y1 - cT, 0, Math.PI / 2, cT);         // top-right curve
-  side(w - cT, y1, -w + cT, y1);                    // roof edge
-  arc(-w + cT, y1 - cT, Math.PI / 2, Math.PI, cT);  // top-left curve
-  side(-w, y1 - cT, -w, y0 + cB);                   // left flank
-  arc(-w + cB, y0 + cB, Math.PI, Math.PI * 1.5, cB);// bottom-left curve
-  side(-w + cB, y0, w - cB, y0);                    // sill edge
+  arc(wB - cB, y0 + cB, -Math.PI / 2, 0, cB);        // bottom-right curve
+  // right flank: leans inward toward the roof, bowed at mid-height
+  {
+    const a = [wB, y0 + cB], b = [wT, y1 - cT];
+    for (const t of [0.25, 0.5, 0.75]) {
+      pts.push([a[0] + (b[0] - a[0]) * t + bulge * Math.sin(Math.PI * t),
+                a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  arc(wT - cT, y1 - cT, 0, Math.PI / 2, cT);         // top-right curve
+  // crowned hood/roof edge: bows up toward the centreline
+  for (const t of [0.2, 0.4, 0.6, 0.8]) {
+    const x = xw - 2 * xw * t;
+    pts.push([x, y1 + crown * (1 - (x / xw) * (x / xw))]);
+  }
+  arc(-wT + cT, y1 - cT, Math.PI / 2, Math.PI, cT);  // top-left curve
+  {
+    const a = [-wT, y1 - cT], b = [-wB, y0 + cB];
+    for (const t of [0.25, 0.5, 0.75]) {
+      pts.push([a[0] + (b[0] - a[0]) * t - bulge * Math.sin(Math.PI * t),
+                a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  arc(-wB + cB, y0 + cB, Math.PI, Math.PI * 1.5, cB);// bottom-left curve
+  pts.push([0, y0]);                                  // flat sill edge mid
   return pts;
+}
+
+// Densify a slice table with Catmull-Rom intermediates (original rings and
+// endpoints preserved), then apply the plan-view shaping: fender haunches
+// over the wheels, a waist pinch between the axles, rounded nose/tail tips.
+// The loft becomes a continuous curve instead of a dozen flat facets.
+function refineSlices(sl, wheelZ, wheelR) {
+  const n = sl.length;
+  if (n < 3) return sl.slice();
+  const pick = (i, k) => sl[Math.max(0, Math.min(n - 1, i))][k];
+  const crv = (p0, p1, p2, p3, t) => {
+    const t2 = t * t, t3 = t2 * t;
+    return 0.5 * ((2 * p1) + (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+  };
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    if (i > 0) {
+      for (let s = 1; s <= 2; s++) {
+        const t = s / 3;
+        const a = sl[i - 1], b = sl[i];
+        out.push({
+          z: a.z + (b.z - a.z) * t,
+          w: Math.max(0.4, crv(pick(i - 2, "w"), pick(i - 1, "w"), pick(i, "w"), pick(i + 1, "w"), t)),
+          y0: a.y0 + (b.y0 - a.y0) * t,   // linear: arch edges stay crisp
+          y1: crv(pick(i - 2, "y1"), pick(i - 1, "y1"), pick(i, "y1"), pick(i + 1, "y1"), t),
+          c: Math.max(0.2, crv(pick(i - 2, "c"), pick(i - 1, "c"), pick(i, "c"), pick(i + 1, "c"), t)),
+        });
+      }
+    }
+    out.push({ ...sl[i] });
+  }
+  if (wheelZ && wheelR) {
+    const z0 = out[0].z, z1 = out[out.length - 1].z;
+    const mid = (z0 + z1) / 2, len = (z1 - z0) || 1;
+    for (const s of out) {
+      let add = 0;
+      for (const wz of wheelZ) {
+        const d = (s.z - wz) / (wheelR * 1.9);
+        add += 0.15 * Math.exp(-d * d);      // fender haunch
+      }
+      const dz = (s.z - mid) / (len * 0.20);
+      add -= 0.10 * Math.exp(-dz * dz);      // waist pinch
+      s.w += add;
+    }
+    // round the extreme rings so the plan tapers into the end caps
+    for (const idx of [0, out.length - 1]) {
+      const s = out[idx];
+      const hh = s.y1 - s.y0;
+      s.w *= 0.93;
+      s.y0 += hh * 0.07;
+      s.y1 -= hh * 0.03;
+    }
+  } else {
+    // greenhouse (cabin/roof): lean the top edge inward — tumblehome — and
+    // soften the corners so the cabin reads as a curved glass bubble
+    for (const s of out) {
+      s.tu = s.w * 0.16;
+      s.c = Math.max(s.c, s.w * 0.14);
+    }
+  }
+  return out;
 }
 
 function loftBody(out, slices, col, top, bottom) {
@@ -2611,6 +2806,10 @@ function buildCarMesh(body, paint, glowLights) {
     next.sort((a, b) => a.z - b.z);
     bodySl = next;
   }
+  // densify every loft into continuous curves + plan-view shaping
+  bodySl = refineSlices(bodySl, wheelZ, wheelR);
+  if (cabinSl) cabinSl = refineSlices(cabinSl, null, null);
+  if (roofSl) roofSl = refineSlices(roofSl, null, null);
 
   // ---- shell ----
   loftBody(out, bodySl, P, topC, dark);
@@ -3910,6 +4109,10 @@ function render3D(dt) {
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, noiseTex);
   gl.uniform1i(locMain.uNoise, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, envTex);
+  gl.uniform1i(locMain.uEnvTex, 1);
+  gl.activeTexture(gl.TEXTURE0);
   gl.uniform1f(locMain.uDetail, 0.0);
   gl.uniform1f(locMain.uLocalD, 0.0);
   gl.uniform1f(locMain.uBoost, 1.0);
@@ -4270,7 +4473,7 @@ function drawTraffic3D(pz) {
     const model = bodyMat;
     gl.uniformMatrix4fv(locMain.uModel, false, model);
     gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
-    setCommon(0, 0.55, 0.30);
+    setCommon(0, 0.55, 0.65);
     setDetail(0.16);
     setLocalD(0.4);
     drawCarMesh(mesh, lampBoosts({
@@ -4317,7 +4520,7 @@ function drawPlayer3D(dt) {
   const model = M4.mul(body, M4.mul(M4.rotY(Math.PI), M4.scale(SC.car, SC.car, SC.car)));
   gl.uniformMatrix4fv(locMain.uModel, false, model);
   gl.uniformMatrix3fv(locMain.uNrmMat, false, M4.normalMat(model));
-  setCommon(0, 0.9, 0.5, 0.36);
+  setCommon(0, 0.9, 0.9, 0.36);
   setDetail(0.14);
   setLocalD(0.4);
   updateLamps(dt);
@@ -6465,7 +6668,7 @@ function drawRoamSprites() {
 function drawRoamTraffic() {
   if (!roamCars.length) return;
   const cpx = cam.pos[0], cpz = cam.pos[2];
-  setCommon(0, 0.55, 0.30);
+  setCommon(0, 0.55, 0.65);
   setDetail(0.16);
   setLocalD(0.4);
   for (const c of roamCars) {

@@ -82,8 +82,11 @@ python3 -m http.server 8080
 - **Cars follow the road** — every car (player and traffic) sits on the road
   surface, pitches with the hill and yaws with the bend, so the tarmac never
   clips through the model; the body also rolls into corners.
-- **Detailed car models** — bodies are lofted from chamfered cross-sections
-  (so the flanks and shoulders catch light) and finished with panel seams,
+- **Detailed car models** — bodies are lofted from rounded
+  cross-sections shaded with smooth per-vertex normals, so flanks,
+  shoulders and rooflines curve into the light instead of faceting, and
+  the paint fades from a bright roof to darker sills in one gradient.
+  They are finished with panel seams,
   beltlines, chrome door handles, rocker skirts, side mirrors with chrome
   faces and amber indicator repeaters, hood vents, a cowl intake tray, a
   front splitter, a rear diffuser with fins and a wing with endplates on
@@ -101,8 +104,10 @@ python3 -m http.server 8080
   assemblies: banded tyre tread with recessed circumferential grooves and
   a sidewall bead, dark barrel, polished lip, ten split spokes splayed at
   the rim, hub cap, five lug nuts and a drilled brake rotor with a red
-  caliper. Paint is shaded with a metallic-flake sparkle and a horizon
-  band in its environment reflection, over darker tinted glass. The
+  caliper; the carcass is a round 24-segment profile and the exhaust
+  tips are real cylinders. Paint is shaded with a metallic-flake sparkle
+  and a horizon band in its environment reflection, over darker tinted
+  glass. The
   greenhouse is a separate glass loft with a painted roof cap. Bodies
   come in seven shapes — coupe, muscle, supercar, sedan, hatch, van and
   box truck — and traffic reuses the same builder across all of them.
@@ -118,12 +123,19 @@ python3 -m http.server 8080
   - **Race** — the full circuit with traffic, scoring and crashes
   - **Free Ride** — the same track with the roads completely cleared of
     traffic: no cars, no collisions, just the circuit
-  - **Free Roam** — leave the track for an open world: a grid of avenues
-    through rolling hills, roadside buildings with lit windows at night,
-    forests and boulders, all streamed in chunks around you. Drive in any
-    direction, on-road or cross-country (grass slows you down), with a
-    soft world edge instead of walls. The HUD drops the score and the
-    pause card gains a **MENU** button to get back to the title screen.
+  - **Free Roam** — leave the track for a sprawling open world, streamed
+    in chunks around you. Flat, level ground carries a grid of wide
+    four-lane avenues and narrower side streets with lane dashes, raised
+    sidewalks, zebra crossings and streetlights; between them stand
+    detached houses, apartment blocks, street shops with striped awnings,
+    warehouses and glass towers, each founded on the lowest corner of its
+    lot so nothing floats on a hillside. Beyond the streets the land rolls
+    into driveable hills, spring-fed lakes with sandy banks, dirt trails
+    and off-road dirt patches — and AI traffic shares the grid, keeping
+    to its own lane in both directions. Drive anywhere, on-road or
+    cross-country (grass slows you down), with a soft world edge instead
+    of walls. The HUD drops the score and the pause card gains a **MENU**
+    button to get back to the title screen.
 - **Headlights** — a real light cone that paints the road ahead, fading up
   automatically as the world gets dark.
 - **Five time-of-day / weather themes** — *day*, *sunset*, *night*, *rain*
@@ -157,7 +169,8 @@ python3 -m http.server 8080
   (coupe, muscle, supercar, sedan, hatch, van, truck) in random colours, each
   lofted with glass, glowing lights and its own wheels; they are recycled
   ahead of you so the road never runs empty and never spawn behind the
-  camera. They stay visible right up to the moment of impact. Free Ride
+  camera. They stay visible right up to the moment of impact, and the
+  same line-up fills the Free Roam grid. Free Ride
   starts with the roads completely empty.
 - **Nitro boost** — drains the bar for a 1.55× top speed, score multiplier,
   edge speed lines, a speed vignette, wider field of view and blue exhaust
